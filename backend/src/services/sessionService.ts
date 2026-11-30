@@ -5,6 +5,7 @@ import axios from "../utils/axios";
 import logger from "@ondc/automation-logger";
 import { saveSessionSettingsInDb, SettingChange, upsertSessionInDb } from "./dbService";
 import { resolveChangedBy } from "./sessionOwnerService";
+import { fdRoleFlowFilter } from "./fdWorkbenchService";
 const SESSION_EXPIRY = 3600 * 24 * 4; // 48 hour
 const EXPECTATION_EXPIRY = 5 * 60 * 1000; // 5 minutes
 
@@ -62,6 +63,7 @@ export const createSessionService = async (
         domain: domain,
         version: version,
         usecase: usecaseId,
+        ...fdRoleFlowFilter(domain, npType),
       },
     },
   );
