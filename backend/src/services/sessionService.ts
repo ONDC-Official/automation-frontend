@@ -63,7 +63,7 @@ export const createSessionService = async (
         domain: domain,
         version: version,
         usecase: usecaseId,
-        ...fdRoleFlowFilter(domain, npType),
+        ...fdRoleFlowFilter(domain, npType, subscriberUrl),
       },
     },
   );

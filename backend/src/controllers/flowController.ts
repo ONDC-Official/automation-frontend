@@ -1,7 +1,7 @@
 // FILE: uiController.ts
 import { Request, Response } from "express";
 import { fetchConfigService } from "../services/flowService";
-import { updateFlowService } from "../services/sessionService";
+import { getSessionService, updateFlowService } from "../services/sessionService";
 import axios from "../utils/axios";
 import { TriggerInput } from "../interfaces/triggerData";
 import { ACK, NACK, ERROR } from "../constants/response";
@@ -11,6 +11,7 @@ import getPredefinedFlowConfig, {
 import logger from "@ondc/automation-logger";
 import { saveLog } from "../utils/console";
 import { buildMockBaseURL } from "../utils";
+import { fdApiServiceUrl, fdReportUrl, isFdSession } from "../services/fdWorkbenchService";
 import { getLoggerMeta } from "../utils/logger-meta-utilts";
 
 export const fetchConfig = (req: Request, res: Response) => {
@@ -42,8 +43,10 @@ export const generateReport = async (
 		if (userId) {
 			reportParams.user_id = userId;
 		}
+		// An FD session's report is the FD workbench's (FD's report service), on the same request.
+		const session = await getSessionService(sessionId).catch(() => undefined);
 		const response = await axios.post(
-			`${process.env.REPORTING_SERVICE}/generate-report`,
+			isFdSession(session?.domain) ? fdReportUrl() : `${process.env.REPORTING_SERVICE}/generate-report`,
 			body,
 			{
 				params: reportParams,
@@ -157,10 +160,9 @@ export const validatePayload = async (
 	}
 
 	try {
+		const path = `${domain}/${version}/test/${action}`;
 		const response = await axios.post(
-			`${
-				process.env.API_SERVICE as string
-			}/${domain}/${version}/test/${action}`,
+			isFdSession(domain) ? fdApiServiceUrl(path) : `${process.env.API_SERVICE as string}/${path}`,
 			payload,
 		);
 

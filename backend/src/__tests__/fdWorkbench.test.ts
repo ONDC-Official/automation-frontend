@@ -28,6 +28,22 @@ beforeEach(() => {
 });
 
 describe("the FD switch", () => {
+	it("validates an FD payload on the FD workbench (api-service test/<action>), any other domain's on the api-service", async () => {
+		const { validatePayload } = await import("../controllers/flowController");
+		const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({ data: { message: { ack: { status: "ACK" } } } } as any);
+		const res = { status: vi.fn().mockReturnThis(), send: vi.fn() };
+		const call = (domain: string, version: string) => validatePayload({ params: { action: "quote_request" }, body: { context: { domain, version } } } as any, res as any);
+		await call("ONDC:FIS14:FD", "0.1.4");
+		expect(post.mock.calls[0]![0]).toBe("https://fd.local:7443/api-service/ONDC:FIS14:FD/0.1.4/test/quote_request");
+		await call("ONDC:FIS12", "2.3.0");
+		expect(post.mock.calls[1]![0]).toBe("http://localhost/API_SERVICE/ONDC:FIS12/2.3.0/test/quote_request");
+		delete process.env.FD_WORKBENCH_URL;
+		await call("ONDC:FIS14:FD", "0.1.4");
+		expect(post.mock.calls[2]![0]).toBe("http://localhost/API_SERVICE/ONDC:FIS14:FD/0.1.4/test/quote_request");
+		expect(res.send).toHaveBeenCalledWith({ message: { ack: { status: "ACK" } } });
+		post.mockRestore();
+	});
+
 	it("routes an FD session's flow calls to the FD workbench, and leaves other domains on the mock service", async () => {
 		await RedisService.setKey("s-fd", JSON.stringify({ domain: "ONDC:FIS14:FD", version: "0.1.4", usecaseId: "FIXED DEPOSIT" }));
 		await RedisService.setKey("s-fis12", JSON.stringify({ domain: "ONDC:FIS12", version: "2.3.0", usecaseId: "LAMF LOAN" }));
@@ -35,6 +51,23 @@ describe("the FD switch", () => {
 		expect(await buildMockBaseURL("flows/new", "s-fis12")).toBe("http://localhost/MOCK_SERVICE/ONDC:FIS12/2.3.0/flows/new");
 		delete process.env.FD_WORKBENCH_URL;
 		expect(await buildMockBaseURL("flows/new", "s-fd")).toBe("http://localhost/MOCK_SERVICE/ONDC:FIS14:FD/0.1.4/flows/new");
+	});
+
+	it("generates an FD session's report on the FD workbench, any other domain's on the report service", async () => {
+		const { generateReport } = await import("../controllers/flowController");
+		await RedisService.setKey("s-fd", JSON.stringify({ domain: "ONDC:FIS14:FD", version: "0.1.4", usecaseId: "FIXED DEPOSIT" }));
+		await RedisService.setKey("s-fis12", JSON.stringify({ domain: "ONDC:FIS12", version: "2.3.0", usecaseId: "LAMF LOAN" }));
+		const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({ status: 200, data: { html: "<html></html>", flowResults: {} } } as any);
+		const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+		const body = { fd_booking: ["p1"], flow_summary: { REPORTABLE: { total: 1, completed: 1 } } };
+		await generateReport({ query: { sessionId: "s-fd", user_id: "u1" }, body } as any, res as any);
+		expect(post.mock.calls[0]![0]).toBe("https://fd.local:7443/control/workbench/report");
+		expect(post.mock.calls[0]![1]).toEqual(body);
+		expect(post.mock.calls[0]![2]).toMatchObject({ params: { sessionId: "s-fd", user_id: "u1" } });
+		await generateReport({ query: { sessionId: "s-fis12" }, body } as any, res as any);
+		expect(post.mock.calls[1]![0]).toBe("http://localhost/REPORTING_SERVICE/generate-report");
+		expect(res.json).toHaveBeenCalledWith({ message: "Report generated successfully", data: { html: "<html></html>", flowResults: {} } });
+		post.mockRestore();
 	});
 
 	it("an FD session is one on ONDC:FIS14:FD with the FD workbench configured", () => {
@@ -48,6 +81,10 @@ describe("the FD switch", () => {
 		expect(fd.fdRoleFlowFilter("ONDC:FIS14:FD", "BAP")).toEqual({ options: "INVESTOR-UNDER-TEST" });
 		expect(fd.fdRoleFlowFilter("ONDC:FIS14:FD", "BPP")).toEqual({ options: "ISSUER-UNDER-TEST" });
 		expect(fd.fdRoleFlowFilter("ONDC:FIS12", "BAP")).toEqual({});
+		// Testing mode (https://testing): both sessions get every flow, the counterparty's too.
+		expect(fd.fdRoleFlowFilter("ONDC:FIS14:FD", "BAP", "http://localhost:3032/api-service/ONDC:FIS14:FD/0.1.4/buyer")).toEqual({});
+		expect(fd.fdRoleFlowFilter("ONDC:FIS14:FD", "BPP", "http://localhost:3032/api-service/ONDC:FIS14:FD/0.1.4/seller")).toEqual({});
+		expect(fd.fdRoleFlowFilter("ONDC:FIS14:FD", "BPP", "https://issuer.example.com/fd")).toEqual({ options: "ISSUER-UNDER-TEST" });
 		delete process.env.FD_WORKBENCH_URL;
 		expect(fd.fdRoleFlowFilter("ONDC:FIS14:FD", "BAP")).toEqual({});
 	});
