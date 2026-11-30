@@ -39,7 +39,10 @@ function isAdditionalResourcesSlug(slug: string): boolean {
 /** Resolve the "Additional Resources" docs from API spec data for the given use case
  * (e.g. `apiUsecase ?? slug`) — see `ADDITIONAL_RESOURCES_MARKER` for the naming
  * convention that scopes and orders these. Returned keys have the
- * `<usecase-slug>-resources-<n>-` prefix stripped for display. */
+ * `<usecase-slug>-resources-<n>-` prefix stripped for display. Excludes the
+ * x-input-form-response doc (see `X_INPUT_FORM_RESPONSE_RE`) — that one has its
+ * own dedicated "XInput Form" tab (`resolveXInputFormDoc`) and would otherwise
+ * show up twice. */
 export function resolveAdditionalResourcesDocs(
     apiDocs: Record<string, string> | undefined,
     useCaseId: string | undefined
@@ -49,7 +52,9 @@ export function resolveAdditionalResourcesDocs(
     const prefix = `${labelToSlug(useCaseId)}${ADDITIONAL_RESOURCES_MARKER}`;
 
     const matches = Object.entries(apiDocs)
-        .filter(([slug]) => slug.toLowerCase().startsWith(prefix))
+        .filter(
+            ([slug]) => slug.toLowerCase().startsWith(prefix) && !isXInputFormResponseSlug(slug)
+        )
         .sort(([a], [b]) => a.localeCompare(b));
     if (matches.length === 0) return undefined;
 
@@ -79,8 +84,15 @@ const CHANGELOG_SLUGS = new Set(["changelogs", "changelog", "release notes"]);
  * show up as its own Use Case Brief tab. */
 const LEGACY_PER_USE_CASE_SUFFIX = "-changelog";
 
+/** Normalizes a slug for loose matching — lowercased, `-`/`_` collapsed to a
+ * single space — so naming variance (`business_loan`, `Business Loan`,
+ * `business-loan`) all compare equal. */
+function normalizeSlugForMatch(slug: string): string {
+    return slug.toLowerCase().replace(/[-_]/g, " ").trim();
+}
+
 function isCanonicalChangelogSlug(slug: string): boolean {
-    return CHANGELOG_SLUGS.has(slug.toLowerCase().replace(/[-_]/g, " ").trim());
+    return CHANGELOG_SLUGS.has(normalizeSlugForMatch(slug));
 }
 
 function isPerUseCaseChangelogSlug(slug: string): boolean {
@@ -110,8 +122,9 @@ export function resolveChangelogDoc(
 
     if (useCaseId) {
         const perUseCaseSlug = `${labelToSlug(useCaseId)}${PER_USE_CASE_CHANGELOG_MARKER}`;
+        const normalizedPerUseCaseSlug = normalizeSlugForMatch(perUseCaseSlug);
         const perUseCaseEntry = Object.entries(apiDocs).find(
-            ([slug]) => slug.toLowerCase() === perUseCaseSlug
+            ([slug]) => normalizeSlugForMatch(slug) === normalizedPerUseCaseSlug
         );
         if (perUseCaseEntry) return prepareDocContent(perUseCaseEntry[1]);
     }
@@ -120,16 +133,27 @@ export function resolveChangelogDoc(
     return entry ? prepareDocContent(entry[1]) : undefined;
 }
 
-const X_INPUT_FORM_RESPONSE_RE = /x-?input-form-response/i;
+const X_INPUT_FORM_RESPONSE_RE = /x[-_]?input[-_]form[-_]response/i;
 
+function isXInputFormResponseSlug(slug: string): boolean {
+    return X_INPUT_FORM_RESPONSE_RE.test(slug);
+}
+
+/** Resolve the use case's x-input-form-response doc, if present. Matched directly
+ * against the same `<usecase-slug>-resources-<n>-` convention as
+ * `resolveAdditionalResourcesDocs` (not derived from its output), since that
+ * function now excludes this doc to avoid showing it in both tabs. */
 export function resolveXInputFormDoc(
     apiDocs: Record<string, string> | undefined,
     useCaseId: string | undefined
 ): string | undefined {
-    const resources = resolveAdditionalResourcesDocs(apiDocs, useCaseId);
-    if (!resources) return undefined;
-    const entry = Object.entries(resources).find(([slug]) => X_INPUT_FORM_RESPONSE_RE.test(slug));
-    return entry?.[1];
+    if (!apiDocs || !useCaseId) return undefined;
+
+    const prefix = `${labelToSlug(useCaseId)}${ADDITIONAL_RESOURCES_MARKER}`;
+    const entry = Object.entries(apiDocs).find(
+        ([slug]) => slug.toLowerCase().startsWith(prefix) && isXInputFormResponseSlug(slug)
+    );
+    return entry ? prepareDocContent(entry[1]) : undefined;
 }
 
 export { isAdditionalResourcesSlug, isChangelogSlug, isSequenceDiagramDocSlug };

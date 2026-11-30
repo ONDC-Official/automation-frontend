@@ -4,16 +4,6 @@ import type { FlowInformationSection } from "./types";
 import { useDeferredReveal } from "./useDeferredReveal";
 import { resolveDefaultSection } from "./utils";
 
-const KNOWN_SECTIONS: FlowInformationSection[] = [
-    "sequence",
-    "preview",
-    "x-validations",
-    "request",
-    "response",
-    "xinput-form",
-    "html-form",
-];
-
 interface UseFlowDetailSectionParams {
     selectedFlowAction: string;
     availableSections: FlowInformationSection[];
@@ -45,11 +35,19 @@ export function useFlowDetailSection({
 
     const isSectionAvailable = useCallback(
         (section: FlowInformationSection | null): section is FlowInformationSection =>
-            !!section && KNOWN_SECTIONS.includes(section) && availableSections.includes(section),
+            !!section && availableSections.includes(section),
         [availableSections]
     );
 
     useEffect(() => {
+        // `selectedFlowAction` (and therefore `availableSections`) is still resolving on the
+        // very first render after a route/deep-link navigation — the flow/action selection sync
+        // hook sets it a tick after mount. Bailing out here (without consuming
+        // `isFirstActionEffect` or touching the URL) avoids judging a deep-linked `?tab=` against
+        // an availableSections that doesn't reflect the real step yet, which would otherwise
+        // silently overwrite the deep link with the default tab before the real data arrives.
+        if (!selectedFlowAction) return;
+
         if (isFirstActionEffect.current) {
             isFirstActionEffect.current = false;
             if (isSectionAvailable(urlTab)) {
