@@ -129,6 +129,8 @@ export function groupBuildsByFamily(builds: BuildEntry[]): DomainFamilyGroup[] {
         });
 }
 
+const BETA_LIVE_DOMAIN_NAMES = new Set(["Credit"]);
+
 /** Beta release scope for "Explore by Domain": whenever the Developer Guide
  * is enabled (`isDevGuideEnabled`), shows only the Financial Services family,
  * limited to the domains listed in `BETA_LIVE_DOMAIN_NAMES` — applied
