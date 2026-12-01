@@ -14,6 +14,8 @@ import { FlowConverterModal } from "@pages/protocol-playground/ui/components/flo
 import { SchemaGeneratorModal } from "@pages/protocol-playground/ui/components/schema-generator";
 import { FlowFields } from "@pages/protocol-playground/ui/starter/flow-fields";
 import { useScenarioFormData } from "@pages/protocol-playground/ui/starter/use-scenario-form-data";
+import { useFdFlows } from "@pages/protocol-playground/fd/use-fd-flows";
+import { fdPlaygroundConfig, isFdDomain } from "@pages/protocol-playground/fd/fd-playground";
 import {
     STARTER_FORM_DEFAULTS,
     STARTER_TABS,
@@ -36,6 +38,7 @@ export const StarterScreen = () => {
     const flowId = watch("flowId");
 
     const { domainOptions, versionOptions } = useScenarioFormData(domain);
+    const { flows: fdFlows, options: flowOptions } = useFdFlows(domain, version);
 
     const [activeModal, setActiveModal] = useState<StarterModalKey | null>(null);
 
@@ -44,7 +47,11 @@ export const StarterScreen = () => {
 
     const onSubmit = ({ domain, version, flowId, useCaseId, description }: IStarterFormValues) => {
         if (!domain || !version || !flowId) return;
-        const initial = createInitialMockConfig(domain, version, flowId);
+        // FD: start from the flow in FD's build (its steps and spec example payloads), not an empty config.
+        const fdFlow = isFdDomain(domain) ? fdFlows.find((f) => f.flowId === flowId) : undefined;
+        const initial = fdFlow
+            ? fdPlaygroundConfig(fdFlow)
+            : createInitialMockConfig(domain, version, flowId);
         if (useCaseId.trim()) initial.meta.use_case_id = useCaseId.trim();
         if (description.trim()) initial.meta.description = description.trim();
         setCurrentConfig(initial);
@@ -102,7 +109,11 @@ export const StarterScreen = () => {
                             control={control}
                             domainOptions={domainOptions}
                             versionOptions={versionOptions}
-                            onDomainChange={() => setValue("version", "")}
+                            flowOptions={flowOptions}
+                            onDomainChange={() => {
+                                setValue("version", "");
+                                setValue("flowId", "");
+                            }}
                         />
 
                         <Button

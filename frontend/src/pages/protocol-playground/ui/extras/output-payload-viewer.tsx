@@ -26,6 +26,7 @@ import {
 } from "@heroicons/react/24/outline";
 
 import { cn } from "@/lib/utils";
+import { FD_NOTES, isFdBodylessRequest } from "@pages/protocol-playground/fd/fd-playground";
 import AppJsonViewer from "@components/AppJsonViewer";
 import { CodeEditor } from "@components/PayloadEditor";
 import { Button } from "@components/Shadcn/Button";
@@ -394,6 +395,11 @@ export default function OutputPayloadViewer({
         if (!action) {
             toast.warning("action missing from context");
 
+            return;
+        }
+
+        if (isFdBodylessRequest(parsedPayload)) {
+            toast.info(FD_NOTES.bodyless);
             return;
         }
 

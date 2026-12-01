@@ -24,5 +24,6 @@ export interface IFlowFieldsProps {
     control: Control<IStarterFormValues>;
     domainOptions: ComboBoxOptionInput[];
     versionOptions: string[];
+    flowOptions: ComboBoxOptionInput[];
     onDomainChange: () => void;
 }

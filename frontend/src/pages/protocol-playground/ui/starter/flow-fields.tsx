@@ -76,6 +76,7 @@ export const FlowFields = ({
     control,
     domainOptions,
     versionOptions,
+    flowOptions,
     onDomainChange,
 }: IFlowFieldsProps) => (
     <div className="flex flex-col gap-5">
@@ -100,11 +101,13 @@ export const FlowFields = ({
             required
         />
 
-        <ControlledTextField
+        <OptionOrTextField
             control={control}
             name="flowId"
             label="Flow ID"
-            placeholder="Enter unique flow identifier"
+            options={flowOptions}
+            comboPlaceholder="Select a flow..."
+            textPlaceholder="Enter unique flow identifier"
             required
         />
 

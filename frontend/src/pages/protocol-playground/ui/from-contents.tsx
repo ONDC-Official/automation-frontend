@@ -14,6 +14,13 @@ import { Label } from "@components/Shadcn/Label/label";
 import { TextField } from "@components/Shadcn/TextField";
 import { ONDC_ACTION_LIST, ONDC_FORM_LIST } from "@pages/protocol-playground/types";
 import { usePlayground } from "@pages/protocol-playground/hooks/playground-runtime";
+import { useFdActions } from "@pages/protocol-playground/fd/use-fd-actions";
+
+/** The action picker's list: FD's own actions for an FD config, the Beckn list otherwise. */
+const useActionList = (): readonly string[] => {
+    const { config } = usePlayground();
+    return useFdActions(config?.meta?.domain, config?.meta?.version) ?? ONDC_ACTION_LIST;
+};
 
 // ComboBoxControl treats an empty-string `value` as "no selection" (shows the
 // placeholder), so a distinct sentinel is needed to keep the "None" option
@@ -36,8 +43,11 @@ interface IAddActionFormProps {
 export const AddActionForm = ({ title, onSubmit, onCancel }: IAddActionFormProps) => {
     const { stepGroup } = usePlayground();
     const allowForm = stepGroup !== "extra";
+    const actionList = useActionList();
     const [stepType, setStepType] = useState<"action" | "form">("action");
-    const [api, setApi] = useState<string>(ONDC_ACTION_LIST[0]);
+    const [apiChoice, setApi] = useState<string | undefined>(undefined);
+    // FD's list arrives from the build after the first render; default to its first action until one is picked.
+    const api = apiChoice && actionList.includes(apiChoice) ? apiChoice : actionList[0];
     const [form, setForm] = useState<string>(ONDC_FORM_LIST[0]);
     const [actionId, setActionId] = useState("");
 
@@ -71,7 +81,7 @@ export const AddActionForm = ({ title, onSubmit, onCancel }: IAddActionFormProps
                             id="api-name"
                             value={api}
                             onValueChange={setApi}
-                            options={ONDC_ACTION_LIST.map((action) => ({
+                            options={actionList.map((action) => ({
                                 value: action,
                                 label: action,
                             }))}
@@ -168,6 +178,7 @@ export const EditActionForm = ({
     onUpdate,
     onCancel,
 }: IEditActionFormProps) => {
+    const actionList = useActionList();
     const [api, setApi] = useState<string>(currentAction.api);
     const [actionId, setActionId] = useState(activeActionId);
     const [owner, setOwner] = useState<string>(currentAction.owner ?? "BAP");
@@ -189,7 +200,7 @@ export const EditActionForm = ({
                         id="edit-api"
                         value={api}
                         onValueChange={setApi}
-                        options={ONDC_ACTION_LIST.map((action) => ({
+                        options={actionList.map((action) => ({
                             value: action,
                             label: action,
                         }))}
