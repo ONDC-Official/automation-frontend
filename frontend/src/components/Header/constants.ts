@@ -49,6 +49,7 @@ const allNavLinks: INavLink[] = [
         subMenu: [
             { label: "Seller Onboarding", href: ROUTES.SELLER_ONBOARDING },
             { label: "Protocol Playground", href: ROUTES.PLAYGROUND },
+            { label: "Auth Playground", href: ROUTES.DEVELOPER_GUIDE_AUTH_TOOLS },
         ],
         analytics: {
             category: "NAV",
