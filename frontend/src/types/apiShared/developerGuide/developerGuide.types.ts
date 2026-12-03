@@ -4,6 +4,24 @@ export interface DocMeta {
     slug: string;
     label: string;
     shortDescription: string;
+    group?: string;
+    subgroup?: string;
+}
+
+export interface DocStructureSubgroup {
+    label: string;
+    pages: string[];
+}
+
+export interface DocStructureGroup {
+    label: string;
+    pages?: string[];
+    subgroups?: DocStructureSubgroup[];
+}
+
+export interface DocStructure {
+    version?: number;
+    groups: DocStructureGroup[];
 }
 
 // ─── OpenAPI 3.0 Base Types ───────────────────────────────────────────────────
