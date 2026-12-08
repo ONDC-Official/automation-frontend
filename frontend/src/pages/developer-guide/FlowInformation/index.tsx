@@ -59,7 +59,8 @@ const FlowInformation: FC<FlowInformationProps> = ({
         selectedFlow,
         selectedFlowAction,
         selectedExampleIndex,
-        validationTable
+        validationTable,
+        data?.["x-docs"]
     );
 
     const resetExampleIndex = useCallback(() => setSelectedExampleIndex(0), []);
@@ -73,7 +74,9 @@ const FlowInformation: FC<FlowInformationProps> = ({
     );
 
     const detailTabOrder = useMemo(() => {
-        const order: FlowInformationSection[] = ["preview"]; // setting default preview as there is no sequence diagram
+        const order: FlowInformationSection[] = [];
+        if (sequenceMermaid) order.push("sequence");
+        order.push("preview");
         if (selectedStep) {
             order.push("request", "response");
         }
@@ -81,7 +84,7 @@ const FlowInformation: FC<FlowInformationProps> = ({
         if (hasXValidations) order.push("x-validations");
         if (xInputFormContent) order.push("xinput-form");
         return order;
-    }, [selectedStep, hasXValidations, xInputFormContent, formHtml]);
+    }, [sequenceMermaid, selectedStep, hasXValidations, xInputFormContent, formHtml]);
 
     const { activeSection, showPreviewDetails, handleSectionChange } = useFlowDetailSection({
         selectedFlowAction,

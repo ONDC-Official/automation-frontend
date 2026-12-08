@@ -9,10 +9,7 @@ interface DetailTabsHeaderProps {
     hasStep: boolean;
     hasXValidations: boolean;
     hasXInputFormDoc?: boolean;
-    /** Unused on this branch — the Sequence Diagram tab is intentionally disabled here
-     * (see the commented-out tab entry below). Kept optional so callers that still pass
-     * it (e.g. in step with `main-tech`) don't need a release-specific code path. */
-    hasSequenceDiagram?: boolean;
+    hasSequenceDiagram: boolean;
     hasFormHtml?: boolean;
 }
 
@@ -23,6 +20,7 @@ const DetailTabsHeader: FC<DetailTabsHeaderProps> = ({
     hasStep,
     hasXValidations,
     hasXInputFormDoc = false,
+    hasSequenceDiagram,
     hasFormHtml = false,
 }) => (
     <GuideTabs<FlowInformationSection>
@@ -30,11 +28,11 @@ const DetailTabsHeader: FC<DetailTabsHeaderProps> = ({
         onChange={onChange}
         tabs={
             [
-                // {
-                //     id: "sequence",
-                //     label: "Sequence Diagram",
-                //     visible: true,
-                // },// commenting Sequence Diagram as there is not diagrams available
+                {
+                    id: "sequence",
+                    label: "Sequence Diagram",
+                    visible: hasSequenceDiagram,
+                },
                 {
                     id: "preview",
                     label: "Example Payload",
