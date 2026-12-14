@@ -1,6 +1,6 @@
 import { ROUTES, getDeveloperGuideDocPath, getDeveloperGuideUseCasePath } from "@constants/routes";
 import { extractNestedMarkdownToc, stripHeadingNumberPrefix } from "@utils/markdownToc";
-import type { BuildEntry, DocMeta } from "../types";
+import type { BuildEntry, DocMeta, DocStructure } from "../types";
 import {
     groupBuildsByFamily,
     applyDevGuideBetaDomainScope,
@@ -86,11 +86,91 @@ function buildGettingStartedNav(): NavNode {
     };
 }
 
+function buildGeneralDocLink(doc: DocMeta, docMarkdownBySlug?: Record<string, string>): NavNode {
+    const markdown = docMarkdownBySlug?.[doc.slug];
+    if (DOCS_WITH_SIDEBAR_SECTIONS.has(doc.slug) && markdown) {
+        return buildDocNavWithSections(doc, markdown);
+    }
+    return {
+        id: `doc-${doc.slug}`,
+        label: doc.label,
+        type: "link" as const,
+        path: getDeveloperGuideDocPath(doc.slug),
+        searchText: `${doc.label} ${doc.shortDescription} ${doc.slug}`,
+    };
+}
+
+// Build the grouped "General Documentation" children from structure.json (groups -> optional
+// subgroups -> page links, in manifest order). The interactive "Signing & Verification" screen
+// is nested under the "ONDC Security" group.
+function buildGeneralDocChildrenFromStructure(
+    structure: DocStructure,
+    docs: DocMeta[],
+    docMarkdownBySlug: Record<string, string> | undefined
+): NavNode[] {
+    const docBySlug = new Map(docs.map((d) => [d.slug, d]));
+    const linkFor = (slug: string): NavNode | null => {
+        const doc = docBySlug.get(slug);
+        return doc ? buildGeneralDocLink(doc, docMarkdownBySlug) : null;
+    };
+    const firstPathOf = (slugs: string[]): string => {
+        for (const s of slugs) {
+            if (docBySlug.has(s)) return getDeveloperGuideDocPath(s);
+        }
+        return ROUTES.DEVELOPER_GUIDE_GENERAL;
+    };
+
+    const groupNodes: NavNode[] = [];
+    for (const group of structure.groups) {
+        const children: NavNode[] = [];
+        const groupSlugs: string[] = [];
+
+        (group.pages ?? []).forEach((slug) => {
+            const node = linkFor(slug);
+            if (node) {
+                children.push(node);
+                groupSlugs.push(slug);
+            }
+        });
+
+        (group.subgroups ?? []).forEach((sub) => {
+            const subChildren = sub.pages
+                .map((slug) => linkFor(slug))
+                .filter((n): n is NavNode => n !== null);
+            if (subChildren.length === 0) return;
+            groupSlugs.push(...sub.pages);
+            children.push({
+                id: `general-sub-${group.label}-${sub.label}`,
+                label: sub.label,
+                type: "group" as const,
+                defaultOpen: true,
+                path: firstPathOf(sub.pages),
+                searchText: `${sub.label} ${group.label}`,
+                children: subChildren,
+            });
+        });
+
+        if (children.length === 0) continue;
+
+        groupNodes.push({
+            id: `general-group-${group.label}`,
+            label: group.label,
+            type: "group" as const,
+            defaultOpen: true,
+            path: firstPathOf(groupSlugs),
+            searchText: `${group.label} general documentation`,
+            children,
+        });
+    }
+    return groupNodes;
+}
+
 export function buildNavTree(
     builds: BuildEntry[],
     docs: DocMeta[],
     isUseCaseEnabled: (dom: BuildEntry, usecaseLabel: string) => boolean,
-    docMarkdownBySlug?: Record<string, string>
+    docMarkdownBySlug?: Record<string, string>,
+    docStructure?: DocStructure | null
 ): NavNode[] {
     const sortedDomains = [...builds].sort((a, b) => {
         const aEnabled = isDomainEnabled(a);
@@ -237,19 +317,16 @@ export function buildNavTree(
                     searchText:
                         "signing verification auth authorization header playground blake ed25519",
                 };
-                const docNodes = sortedDocs.map((doc) => {
-                    const markdown = docMarkdownBySlug?.[doc.slug];
-                    if (DOCS_WITH_SIDEBAR_SECTIONS.has(doc.slug) && markdown) {
-                        return buildDocNavWithSections(doc, markdown);
-                    }
-                    return {
-                        id: `doc-${doc.slug}`,
-                        label: doc.label,
-                        type: "link" as const,
-                        path: getDeveloperGuideDocPath(doc.slug),
-                        searchText: `${doc.label} ${doc.shortDescription} ${doc.slug}`,
-                    };
-                });
+                if (docStructure && docStructure.groups?.length) {
+                    return buildGeneralDocChildrenFromStructure(
+                        docStructure,
+                        sortedDocs,
+                        docMarkdownBySlug
+                    );
+                }
+                const docNodes = sortedDocs.map((doc) =>
+                    buildGeneralDocLink(doc, docMarkdownBySlug)
+                );
 
                 return [...docNodes.slice(0, 2), authToolsNode, ...docNodes.slice(2)];
             })(),

@@ -1,10 +1,10 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
-import type { DocMeta } from "@/types/apiShared/developerGuide";
+import type { DocMeta, DocStructure } from "@/types/apiShared/developerGuide";
 
-const GITHUB_API_BASE =
-    "https://api.github.com/repos/ONDC-Official/automation-framework/contents/docs/developer-docs";
-const GITHUB_RAW_BASE =
-    "https://raw.githubusercontent.com/ONDC-Official/automation-framework/main/docs/developer-docs";
+const DOCS_REPO = "nishthamongaondc/automation-framework";
+const DOCS_REF = "docs/general-restructure-nov2026";
+const GITHUB_API_BASE = `https://api.github.com/repos/${DOCS_REPO}/contents/docs/developer-docs?ref=${DOCS_REF}`;
+const GITHUB_RAW_BASE = `https://raw.githubusercontent.com/${DOCS_REPO}/${DOCS_REF}/docs/developer-docs`;
 
 interface GithubContentItem {
     name: string;
@@ -15,6 +15,8 @@ interface GithubContentItem {
 interface DocJsonMeta {
     label: string;
     short_description: string;
+    group?: string;
+    subgroup?: string;
 }
 
 async function fetchGithubDocList(): Promise<DocMeta[]> {
@@ -34,6 +36,8 @@ async function fetchGithubDocList(): Promise<DocMeta[]> {
             "name" in f &&
             typeof (f as GithubContentItem).name === "string" &&
             (f as GithubContentItem).name.endsWith(".json") &&
+            // structure.json is the nav manifest, not a doc page — don't treat it as one.
+            (f as GithubContentItem).name !== "structure.json" &&
             "download_url" in f &&
             typeof (f as GithubContentItem).download_url === "string"
     );
@@ -44,11 +48,14 @@ async function fetchGithubDocList(): Promise<DocMeta[]> {
             const metaRes = await fetch(file.download_url);
             if (!metaRes.ok) return null;
             const meta: DocJsonMeta = await metaRes.json();
-            return {
+            const doc: DocMeta = {
                 slug,
                 label: meta.label || slug,
                 shortDescription: meta.short_description || "",
-            } satisfies DocMeta;
+                group: meta.group,
+                subgroup: meta.subgroup,
+            };
+            return doc;
         })
     );
 
@@ -59,6 +66,16 @@ async function fetchGithubDocContent(slug: string): Promise<string> {
     const res = await fetch(`${GITHUB_RAW_BASE}/${slug}.md`);
     if (!res.ok) throw new Error(`Failed to fetch doc content for: ${slug}`);
     return res.text();
+}
+
+async function fetchGithubDocStructure(): Promise<DocStructure | null> {
+    try {
+        const res = await fetch(`${GITHUB_RAW_BASE}/structure.json`);
+        if (!res.ok) return null;
+        return (await res.json()) as DocStructure;
+    } catch {
+        return null;
+    }
 }
 
 export const githubDocsApi = createApi({
@@ -124,6 +141,12 @@ export const githubDocsApi = createApi({
             providesTags: (_result, _err, slugs) =>
                 slugs.map((slug) => ({ type: "GithubDocContent" as const, id: slug })),
         }),
+        getGithubDocStructure: builder.query<DocStructure | null, void>({
+            async queryFn() {
+                return { data: await fetchGithubDocStructure() };
+            },
+            providesTags: ["GithubDocList"],
+        }),
     }),
 });
 
@@ -131,6 +154,7 @@ export const {
     useGetGithubDocListQuery,
     useGetGithubDocContentQuery,
     useGetGithubSidebarDocContentsQuery,
+    useGetGithubDocStructureQuery,
 } = githubDocsApi;
 
 export default githubDocsApi;
