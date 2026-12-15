@@ -4,6 +4,7 @@ import { UseFormRegister, UseFormSetValue, UseFormWatch, FieldErrors } from "rea
 import { Button } from "@/components/Shadcn/Button/button";
 import { TextField } from "@/components/Shadcn/TextField";
 import { INewSessionFormValues } from "@/pages/scenario/types";
+import { FdDeclarationForm, blankDeclaration } from "@/pages/scenario/FdDeclarationForm";
 import { FD_DOMAIN, FD_ROLE_OPTIONS, fdNpType, fdRoleLabel } from "@/utils/fd-role";
 
 export { FD_DOMAIN };
@@ -57,11 +58,36 @@ export const FdDeclarationFields = ({
     const [preview, setPreview] = useState<Preview | undefined>();
     const [refusal, setRefusal] = useState<{ message: string; findings: Finding[] } | undefined>();
     const [checking, setChecking] = useState(false);
+    const [mode, setMode] = useState<"form" | "json">("form");
 
     const domain = watch("domain");
     const version = watch("version");
     const npType = watch("npType");
     const text = watch("fdDeclarationText");
+    const subscriberId = watch("subscriberId");
+    const role = fdNpType(npType) === "BPP" ? "DEPOSIT_ISSUER" : fdNpType(npType) === "BAP" ? "INVESTOR_APP" : undefined;
+
+    // The declaration follows the app type and subscriber id chosen above: a new one starts blank
+    // for the role; an existing one gets its participant.role and subscriberId kept in step.
+    useEffect(() => {
+        if (!role) return;
+        if (!text || !text.trim()) {
+            setValue("fdDeclarationText", JSON.stringify(blankDeclaration(role, subscriberId?.trim()), null, 2));
+            return;
+        }
+        const parsed = parseDeclaration(text).value as Record<string, any> | undefined;
+        if (!parsed) return;
+        const p = parsed.participant ?? {};
+        const sid = subscriberId?.trim();
+        if (p.role === role && (!sid || p.subscriberId === sid)) return;
+        if (p.role !== role) {
+            // Another role: the role's own blank, so no issuer schemes linger on an investor app.
+            setValue("fdDeclarationText", JSON.stringify(blankDeclaration(role, sid), null, 2), { shouldValidate: true });
+            return;
+        }
+        parsed.participant = { ...p, ...(sid ? { subscriberId: sid } : {}) };
+        setValue("fdDeclarationText", JSON.stringify(parsed, null, 2), { shouldValidate: true });
+    }, [role, subscriberId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         axios
@@ -78,12 +104,23 @@ export const FdDeclarationFields = ({
         setRefusal(undefined);
     }, [text, npType, version]);
 
-    const load = (value: unknown) =>
+    const load = (value: unknown) => {
+        // A sample or file names its own role: the app type follows it.
+        const r = (value as { participant?: { role?: string } })?.participant?.role;
+        if (r === "DEPOSIT_ISSUER" || r === "INVESTOR_APP")
+            setValue("npType", r === "DEPOSIT_ISSUER" ? "Deposit Issuer" : "Investor App");
         setValue("fdDeclarationText", JSON.stringify(value, null, 2), { shouldValidate: true });
+    };
 
     const onFile = async (file: File | undefined) => {
         if (!file) return;
-        setValue("fdDeclarationText", await file.text(), { shouldValidate: true });
+        const t = await file.text();
+        const parsed = parseDeclaration(t);
+        if (parsed.value) load(parsed.value);
+        else {
+            setValue("fdDeclarationText", t, { shouldValidate: true });
+            setMode("json");
+        }
     };
 
     const check = async () => {
@@ -176,7 +213,41 @@ export const FdDeclarationFields = ({
                 )}
             </div>
 
+            <div className="flex gap-1" role="tablist" aria-label="Declaration input">
+                {(["form", "json"] as const).map((m) => (
+                    <button
+                        key={m}
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === m}
+                        onClick={() => setMode(m)}
+                        className={`rounded-md border px-3 py-1 text-sm font-semibold ${
+                            mode === m ? "border-sky-600 bg-sky-600 text-white" : "border-sky-600 bg-white text-sky-700"
+                        }`}
+                    >
+                        {m === "form" ? "Form" : "JSON"}
+                    </button>
+                ))}
+            </div>
+
+            {mode === "form" &&
+                (() => {
+                    if (!role) return <p className="text-xs text-gray-500">Select the app type to fill the form.</p>;
+                    const parsed = parseDeclaration(text);
+                    if (parsed.error)
+                        return <p className="text-xs text-red-600">{parsed.error}. Fix it in the JSON tab.</p>;
+                    return (
+                        <FdDeclarationForm
+                            value={parsed.value as Record<string, unknown>}
+                            onChange={(next) =>
+                                setValue("fdDeclarationText", JSON.stringify(next, null, 2), { shouldValidate: true })
+                            }
+                        />
+                    );
+                })()}
+
             <textarea
+                hidden={mode !== "json"}
                 rows={12}
                 spellCheck={false}
                 placeholder='{ "participant": { … }, "schemes": [ … ] }'
