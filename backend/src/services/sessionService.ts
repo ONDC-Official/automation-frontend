@@ -13,6 +13,13 @@ export const FD_DOMAIN = "ONDC:FIS14:FD";
 export const fdgenKey = (sessionId: string, flowId: string) =>
   `FDGEN::${sessionId}::${flowId}`;
 
+/**
+ * Where the engine's fixtures for an FD session (its schemes, priced, built from the declaration)
+ * are kept, by their sha256: sessions with the same declaration share them. The session names the
+ * key (`fdFixturesKey`); the playground's engine reads it.
+ */
+export const fdFixturesKey = (sha256: string) => `FDGEN::fixtures::${sha256}`;
+
 /** A session that cannot be created as asked; `status` and `body` go back to the client as they are. */
 export class SessionRequestError extends Error {
   constructor(
@@ -34,7 +41,7 @@ async function fdSessionFlows(
   sessionId: string,
   data: SessionCache & { fdDeclaration?: unknown },
   loggerMeta: any,
-): Promise<{ flows: any[]; meta: FdFlowgenMeta }> {
+): Promise<{ flows: any[]; meta: FdFlowgenMeta; fixturesKey?: string }> {
   if (data.fdDeclaration === undefined || data.fdDeclaration === null) {
     throw new SessionRequestError(400, {
       code: "FD_DECLARATION_REQUIRED",
@@ -61,6 +68,11 @@ async function fdSessionFlows(
     }
     throw e;
   }
+  let fixturesKey: string | undefined;
+  if (result.fixtures && typeof result.fixturesSha256 === "string") {
+    fixturesKey = fdFixturesKey(result.fixturesSha256);
+    await RedisService.setKey(fixturesKey, JSON.stringify(result.fixtures), SESSION_EXPIRY);
+  }
   for (const [flowId, config] of Object.entries(result.runnerConfigs ?? {})) {
     await RedisService.setKey(fdgenKey(sessionId, flowId), JSON.stringify(config), SESSION_EXPIRY);
   }
@@ -68,8 +80,8 @@ async function fdSessionFlows(
     `FD flows generated: ${result.flows.length} runnable of ${result.plan.length}`,
     loggerMeta,
   );
-  const { flows, runnerConfigs: _configs, checks: _checks, ...meta } = result;
-  return { flows, meta: meta as FdFlowgenMeta };
+  const { flows, runnerConfigs: _configs, checks: _checks, fixtures: _fixtures, ...meta } = result;
+  return { flows, meta: meta as FdFlowgenMeta, fixturesKey };
 }
 
 export const createSessionService = async (
@@ -86,8 +98,9 @@ export const createSessionService = async (
 
   let flows: any[];
   let fdFlowgen: FdFlowgenMeta | undefined;
+  let fdFixtures: string | undefined;
   if (domain?.trim() === FD_DOMAIN) {
-    ({ flows, meta: fdFlowgen } = await fdSessionFlows(sessionId, data, loggerMeta));
+    ({ flows, meta: fdFlowgen, fixturesKey: fdFixtures } = await fdSessionFlows(sessionId, data, loggerMeta));
   } else {
     const flowResponse = await axios.get(
       `${process.env.CONFIG_SERVICE as string}/ui/flow`,
@@ -128,6 +141,7 @@ export const createSessionService = async (
     activeFlow: null,
     activeStep: 0,
     ...(fdFlowgen ? { fdDeclaration: data.fdDeclaration, fdFlowgen } : {}),
+    ...(fdFixtures ? { fdFixturesKey: fdFixtures } : {}),
   };
 
   try {

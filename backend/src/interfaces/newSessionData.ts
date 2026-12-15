@@ -66,6 +66,8 @@ export interface SessionCache {
     fdDeclaration?: unknown;
     /** FD: what the session's flows were generated from, and what was left out. */
     fdFlowgen?: FdFlowgenMeta;
+    /** FD sessions: the Redis key of the engine's fixtures for this session (FDGEN::fixtures::<sha256>). */
+    fdFixturesKey?: string;
 }
 
 /** FD sessions: flowgen's result, minus the flows themselves (those are in flowConfigs). */
@@ -74,6 +76,9 @@ export interface FdFlowgenMeta {
     role: "INVESTOR_APP" | "DEPOSIT_ISSUER";
     packSha256: string;
     declarationSha256: string;
+    fixturesSha256?: string;
+    /** The rules' scheme id → the scheme id the mock uses (`M-1` → `SCH-WBMOCK-M1`). */
+    schemeIds?: Record<string, string>;
     /** Every generated flow, runnable or not, with what it waits on. */
     plan: {
         flowId: string;
