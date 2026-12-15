@@ -142,6 +142,8 @@ export const createSessionService = async (
     activeStep: 0,
     ...(fdFlowgen ? { fdDeclaration: data.fdDeclaration, fdFlowgen } : {}),
     ...(fdFixtures ? { fdFixturesKey: fdFixtures } : {}),
+    // The NP's subscriber_id: an FD engine playing the investor app names the issuer under test by it.
+    ...(data.subscriberId ? { subscriberId: data.subscriberId } : {}),
   };
 
   try {
