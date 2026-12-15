@@ -1,11 +1,76 @@
 import { RedisService } from "ondc-automation-cache-lib";
-import { SessionCache, SubscriberCache } from "../interfaces/newSessionData";
+import { FdFlowgenMeta, SessionCache, SubscriberCache } from "../interfaces/newSessionData";
 import { saveLog } from "../utils/console";
 import axios from "../utils/axios";
 import logger from "@ondc/automation-logger";
 import { upsertSessionInDb } from "./dbService";
 const SESSION_EXPIRY = 3600 * 48; // 48 hour
 const EXPECTATION_EXPIRY = 5 * 60 * 1000; // 5 minutes
+
+export const FD_DOMAIN = "ONDC:FIS14:FD";
+
+/** Where a generated FD flow's runner config is kept for one session; the playground reads it. */
+export const fdgenKey = (sessionId: string, flowId: string) =>
+  `FDGEN::${sessionId}::${flowId}`;
+
+/** A session that cannot be created as asked; `status` and `body` go back to the client as they are. */
+export class SessionRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(String(body.message ?? "session request refused"));
+    this.name = "SessionRequestError";
+  }
+}
+
+/**
+ * FD has no fixed flows: the session's flows are generated from the participant's capability
+ * declaration (config service, POST /ui/fd/flows). Each runnable flow's runner config is stored
+ * under FDGEN::<sessionId>::<flowId>, before the session itself, so a session never names a flow
+ * whose config is missing.
+ */
+async function fdSessionFlows(
+  sessionId: string,
+  data: SessionCache & { fdDeclaration?: unknown },
+  loggerMeta: any,
+): Promise<{ flows: any[]; meta: FdFlowgenMeta }> {
+  if (data.fdDeclaration === undefined || data.fdDeclaration === null) {
+    throw new SessionRequestError(400, {
+      code: "FD_DECLARATION_REQUIRED",
+      message: "An FD session needs the participant's capability declaration (fdDeclaration).",
+    });
+  }
+  let result: any;
+  try {
+    const response = await axios.post(
+      `${process.env.CONFIG_SERVICE as string}/ui/fd/flows`,
+      {
+        domain: data.domain,
+        version: data.version,
+        npType: data.npType,
+        declaration: data.fdDeclaration,
+      },
+    );
+    result = response.data.data;
+  } catch (e: any) {
+    const status = e?.response?.status;
+    if (status && status >= 400 && status < 500) {
+      // The declaration (or the request) is wrong: hand the findings back as they are.
+      throw new SessionRequestError(status, e.response.data);
+    }
+    throw e;
+  }
+  for (const [flowId, config] of Object.entries(result.runnerConfigs ?? {})) {
+    await RedisService.setKey(fdgenKey(sessionId, flowId), JSON.stringify(config), SESSION_EXPIRY);
+  }
+  logger.info(
+    `FD flows generated: ${result.flows.length} runnable of ${result.plan.length}`,
+    loggerMeta,
+  );
+  const { flows, runnerConfigs: _configs, checks: _checks, ...meta } = result;
+  return { flows, meta: meta as FdFlowgenMeta };
+}
 
 export const createSessionService = async (
   sessionId: string,
@@ -19,17 +84,23 @@ export const createSessionService = async (
     loggerMeta,
   );
 
-  const flowResponse = await axios.get(
-    `${process.env.CONFIG_SERVICE as string}/ui/flow`,
-    {
-      params: {
-        domain: domain,
-        version: version,
-        usecase: usecaseId,
+  let flows: any[];
+  let fdFlowgen: FdFlowgenMeta | undefined;
+  if (domain?.trim() === FD_DOMAIN) {
+    ({ flows, meta: fdFlowgen } = await fdSessionFlows(sessionId, data, loggerMeta));
+  } else {
+    const flowResponse = await axios.get(
+      `${process.env.CONFIG_SERVICE as string}/ui/flow`,
+      {
+        params: {
+          domain: domain,
+          version: version,
+          usecase: usecaseId,
+        },
       },
-    },
-  );
-  const flows = flowResponse.data.data.flows;
+    );
+    flows = flowResponse.data.data.flows;
+  }
   const map: Record<string, any> = {};
   for (const flow of flows) {
     map[flow.id] = flow;
@@ -56,6 +127,7 @@ export const createSessionService = async (
     flowConfigs: map,
     activeFlow: null,
     activeStep: 0,
+    ...(fdFlowgen ? { fdDeclaration: data.fdDeclaration, fdFlowgen } : {}),
   };
 
   try {
