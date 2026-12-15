@@ -5,6 +5,7 @@ import {
     FieldValues,
     UseFormHandleSubmit,
     UseFormRegister,
+    UseFormSetValue,
     UseFormWatch,
 } from "react-hook-form";
 import { IDomain, IDomainVersion } from "@/pages/schema-validation/types";
@@ -12,6 +13,8 @@ import { Flow } from "@/types/flow-types";
 
 export type INewSessionFormValues = IScenarioFormData & {
     config?: string;
+    /** FD: the capability declaration as typed or loaded (JSON text). */
+    fdDeclarationText?: string;
 };
 
 export type INewSessionFormProps = {
@@ -45,6 +48,7 @@ export type IManualSessionFormProps = {
     errors: FieldErrors<INewSessionFormValues>;
     handleSubmit: UseFormHandleSubmit<INewSessionFormValues>;
     watch: UseFormWatch<INewSessionFormValues>;
+    setValue: UseFormSetValue<INewSessionFormValues>;
     versionOptions: string[];
     usecaseOptions: string[];
     // configOptions: string[];
@@ -66,6 +70,10 @@ export interface IScenarioFormData {
     subscriberUrl: string;
     npType: string;
     env: string;
+    /** FD: the participant's subscriber id. */
+    subscriberId?: string;
+    /** FD: the participant's capability declaration; flows are generated from it. */
+    fdDeclaration?: unknown;
 }
 
 export interface ISessionResponse {

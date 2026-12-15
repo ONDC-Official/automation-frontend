@@ -8,6 +8,7 @@ import {
     INewSessionFormValues,
 } from "@/pages/scenario/types";
 import { trackSchemaValidationForm } from "@/pages/scenario/helpers";
+import { FD_DOMAIN, fdNpType, parseDeclaration } from "@/pages/scenario/FdDeclarationFields";
 
 export function useNewSessionForm({
     domains,
@@ -73,6 +74,7 @@ export function useNewSessionForm({
     const handleDomainChange = (domain: string) => {
         setValue("version", "");
         setValue("usecaseId", "");
+        setValue("npType", ""); // FD and Beckn name the app types differently
         trackSchemaValidationForm("Added domain", domain);
     };
 
@@ -101,7 +103,18 @@ export function useNewSessionForm({
             });
             return;
         }
-        await onSubmit(data);
+        if (data.domain === FD_DOMAIN) {
+            const { fdDeclarationText, config: _config, ...rest } = data;
+            await onSubmit({
+                ...rest,
+                npType: fdNpType(rest.npType),
+                subscriberId: rest.subscriberId?.trim(),
+                fdDeclaration: parseDeclaration(fdDeclarationText).value,
+            });
+            return;
+        }
+        const { fdDeclarationText: _t, subscriberId: _s, ...rest } = data;
+        await onSubmit(rest);
     };
 
     const handleSavedConfigSubmit = async () => {
@@ -150,6 +163,7 @@ export function useNewSessionForm({
             errors,
             handleSubmit,
             watch,
+            setValue,
             versionOptions,
             usecaseOptions,
             // configOptions,

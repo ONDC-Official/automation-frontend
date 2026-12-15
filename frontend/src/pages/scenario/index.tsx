@@ -22,6 +22,7 @@ import { API_ROUTES } from "@services/apiRoutes";
 import { AuthContext } from "@/context/authContext";
 import { SCENARIO_GUIDE_STEPS } from "@/pages/scenario/constants";
 import { IScenarioFormData, ISessionResponse, ISavedPrefAPI } from "@/pages/scenario/types";
+import { FD_DOMAIN, findingsOf } from "@/pages/scenario/FdDeclarationFields";
 import { openSessionInNewTab } from "@/pages/scenario/helpers";
 import NewSessionForm from "@/pages/scenario/NewSessionForm";
 import Spinner from "@/components/Shadcn/Spinner";
@@ -80,6 +81,15 @@ export default function FlowContent() {
                 window.location.href = newTabUrl;
             }
         } catch (e) {
+            const body = (e as AxiosError).response?.data as { message?: string } | undefined;
+            const findings = findingsOf(body);
+            if (data.domain === FD_DOMAIN && body?.message) {
+                const errs = (findings ?? []).filter((f) => f.level === "error");
+                toast.error(
+                    `${body.message}${errs.length ? `: ${errs.slice(0, 3).map((f) => `${f.scope}: ${f.message}`).join("; ")}${errs.length > 3 ? ` (+${errs.length - 3} more)` : ""}` : ""}`
+                );
+                return;
+            }
             toast.error("Error while creating session");
             console.error("error while sending response", e);
         }
