@@ -4,7 +4,7 @@ import { UseFormRegister, UseFormSetValue, UseFormWatch, FieldErrors } from "rea
 import { Button } from "@/components/Shadcn/Button/button";
 import { INewSessionFormValues } from "@/pages/scenario/types";
 import { FdDeclarationForm, blankDeclaration } from "@/pages/scenario/FdDeclarationForm";
-import { FD_DOMAIN, FD_ROLE_OPTIONS, fdNpType, fdRoleLabel } from "@/utils/fd-role";
+import { FD_DOMAIN, FD_ROLE_OPTIONS, fdNpType, fdRoleLabel, withFdSubscriberId } from "@/utils/fd-role";
 
 export { FD_DOMAIN };
 
@@ -120,7 +120,7 @@ export const FdDeclarationFields = ({
         try {
             const r = await axios.post<{ data: Preview }>(
                 `${import.meta.env.VITE_BACKEND_URL}/sessions/fd/preview`,
-                { domain, version, npType: fdNpType(npType), declaration: parsed.value }
+                { domain, version, npType: fdNpType(npType), declaration: withFdSubscriberId(parsed.value, watch("subscriberUrl")) }
             );
             setPreview(r.data.data);
             setRefusal(undefined);
@@ -232,9 +232,7 @@ export const FdDeclarationFields = ({
                     validate: (v) => {
                         if (domain !== FD_DOMAIN) return true;
                         const parsed = parseDeclaration(v);
-                        if (parsed.error) return parsed.error;
-                        const sid = (parsed.value as { participant?: { subscriberId?: unknown } }).participant?.subscriberId;
-                        return (typeof sid === "string" && sid.trim() !== "") || "Enter your subscriber id (participant.subscriberId)";
+                        return parsed.error ?? true;
                     },
                 })}
             />

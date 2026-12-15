@@ -57,7 +57,7 @@ export default function FlowContent() {
                 subscriberUrl: data?.subscriberUrl?.replace(/\/+$/, ""),
             };
 
-            const response = await axios.post<{ sessionId: string }>(
+            const response = await axios.post<{ sessionId: string; subscriberUrl?: string }>(
                 `${import.meta.env.VITE_BACKEND_URL}/sessions`,
                 {
                     ...data,
@@ -72,6 +72,8 @@ export default function FlowContent() {
                 }
             );
             const sessionID = response.data.sessionId;
+            // FD testing mode: the backend names the session's participant (the workbench's own endpoint).
+            if (response.data.subscriberUrl) data = { ...data, subscriberUrl: response.data.subscriberUrl };
             sessionIdSupport.setScenarioSession(response.data.sessionId);
             const currentUrl = window.location.origin;
             const newTabUrl = `${currentUrl}/flow-testing?sessionId=${sessionID}&subscriberUrl=${encodeURIComponent(data.subscriberUrl)}&role=${data.npType}`;
@@ -101,6 +103,25 @@ export default function FlowContent() {
                 data.subscriberUrl.trim() === "https://testing" ||
                 data.subscriberUrl.trim() === "http://testing"
             ) {
+                if (data.domain === FD_DOMAIN) {
+                    // FD: both sessions get the same flows, generated from an investor app's
+                    // declaration (the form's, else the investor sample); the backend points each
+                    // session at the workbench's own investor-app or issuer endpoint.
+                    let declaration = data.fdDeclaration as { participant?: { role?: string } } | undefined;
+                    if (declaration?.participant?.role !== "INVESTOR_APP") {
+                        const samples = await axios.get<{ data: Record<string, unknown> }>(
+                            `${import.meta.env.VITE_BACKEND_URL}/sessions/fd/declaration-samples`
+                        );
+                        declaration = samples.data.data.investor_booking as typeof declaration;
+                    }
+                    for (const npType of ["BPP", "BAP"]) {
+                        await createAndOpenSession({ ...data, npType, fdTesting: true, fdDeclaration: declaration });
+                    }
+                    toast.info(
+                        "FD testing: start a flow in the Investor App (BAP) tab first, then the same flow in the Deposit Issuer (BPP) tab."
+                    );
+                    return;
+                }
                 const dataCopy = JSON.parse(JSON.stringify(data)) as IScenarioFormData;
                 dataCopy.npType = "BPP";
                 dataCopy.subscriberUrl = GetRequestEndpoint(data.domain, data.version, "BAP");

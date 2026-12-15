@@ -9,6 +9,7 @@ import {
 } from "@/pages/scenario/types";
 import { trackSchemaValidationForm } from "@/pages/scenario/helpers";
 import { FD_DOMAIN, fdNpType, parseDeclaration } from "@/pages/scenario/FdDeclarationFields";
+import { withFdSubscriberId } from "@/utils/fd-role";
 
 export function useNewSessionForm({
     domains,
@@ -105,9 +106,10 @@ export function useNewSessionForm({
         }
         if (data.domain === FD_DOMAIN) {
             const { fdDeclarationText, config: _config, ...rest } = data;
-            const fdDeclaration = parseDeclaration(fdDeclarationText).value as
-                | { participant?: { subscriberId?: string } }
-                | undefined;
+            const fdDeclaration = withFdSubscriberId(
+                parseDeclaration(fdDeclarationText).value as { participant?: { subscriberId?: string } } | undefined,
+                rest.subscriberUrl
+            );
             await onSubmit({
                 ...rest,
                 npType: fdNpType(rest.npType),

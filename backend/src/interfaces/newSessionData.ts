@@ -68,6 +68,8 @@ export interface SessionCache {
     fdFlowgen?: FdFlowgenMeta;
     /** FD sessions: the Redis key of the engine's fixtures for this session (FDGEN::fixtures::<sha256>). */
     fdFixturesKey?: string;
+    /** FD testing mode: the workbench plays both sides (one session per side). */
+    fdTesting?: boolean;
 }
 
 /** FD sessions: flowgen's result, minus the flows themselves (those are in flowConfigs). */

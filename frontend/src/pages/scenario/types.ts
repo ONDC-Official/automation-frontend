@@ -74,6 +74,8 @@ export interface IScenarioFormData {
     subscriberId?: string;
     /** FD: the participant's capability declaration; flows are generated from it. */
     fdDeclaration?: unknown;
+    /** FD testing mode: the workbench plays both sides (the backend sets URL and subscriber id). */
+    fdTesting?: boolean;
 }
 
 export interface ISessionResponse {

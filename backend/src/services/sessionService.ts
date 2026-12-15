@@ -39,7 +39,7 @@ export class SessionRequestError extends Error {
  */
 async function fdSessionFlows(
   sessionId: string,
-  data: SessionCache & { fdDeclaration?: unknown },
+  data: SessionCache & { fdDeclaration?: unknown; fdTesting?: boolean },
   loggerMeta: any,
 ): Promise<{ flows: any[]; meta: FdFlowgenMeta; fixturesKey?: string }> {
   if (data.fdDeclaration === undefined || data.fdDeclaration === null) {
@@ -55,8 +55,12 @@ async function fdSessionFlows(
       {
         domain: data.domain,
         version: data.version,
-        npType: data.npType,
+        // Testing mode (the workbench against itself, one session per side): both sessions get the
+        // same flows and fixtures, generated from the investor app's declaration, so the mock on
+        // each side plays the other's counterpart; only flows with no deliberate deviation.
+        npType: data.fdTesting === true ? "BAP" : data.npType,
         declaration: data.fdDeclaration,
+        ...(data.fdTesting === true ? { testing: true } : {}),
       },
     );
     result = response.data.data;
@@ -84,11 +88,39 @@ async function fdSessionFlows(
   return { flows, meta: meta as FdFlowgenMeta, fixturesKey };
 }
 
+/**
+ * FD testing mode (the form's https://testing): the workbench is the participant on both sides,
+ * one session per side. The session's participant is the workbench's own investor app (npType BAP)
+ * or issuer (BPP) endpoint, so the mock of the other session reaches it, and requests are matched
+ * to sessions by the sender's URI. The declaration must be an investor app's: both sessions
+ * generate the same flows and fixtures from it. Edits `data` in place (the caller echoes it).
+ */
+function applyFdTesting(data: SessionCache & { fdDeclaration?: any; subscriberId?: string }): void {
+  const base = process.env.FD_WORKBENCH_URL_BASE?.replace(/\/+$/, "");
+  const id = process.env.FD_WORKBENCH_SUBSCRIBER_ID;
+  if (!base || !id) {
+    throw new SessionRequestError(400, {
+      code: "FD_TESTING_UNAVAILABLE",
+      message: "FD testing mode needs FD_WORKBENCH_URL_BASE and FD_WORKBENCH_SUBSCRIBER_ID on ui-backend.",
+    });
+  }
+  if (data.fdDeclaration?.participant?.role !== "INVESTOR_APP") {
+    throw new SessionRequestError(400, {
+      code: "FD_TESTING_DECLARATION",
+      message: "FD testing mode generates both sides' flows from an investor app's declaration.",
+    });
+  }
+  data.subscriberUrl = `${base}/${data.npType === "BAP" ? "investor-app" : "issuer"}`;
+  data.subscriberId = id;
+  data.fdDeclaration = { ...data.fdDeclaration, participant: { ...data.fdDeclaration.participant, subscriberId: id } };
+}
+
 export const createSessionService = async (
   sessionId: string,
   data: SessionCache,
   loggerMeta: any,
 ) => {
+  if (data.domain?.trim() === FD_DOMAIN && (data as any).fdTesting === true) applyFdTesting(data as any);
   const { npType, domain, version, subscriberUrl, env, usecaseId } = data;
 
   logger.info(
@@ -142,6 +174,7 @@ export const createSessionService = async (
     activeStep: 0,
     ...(fdFlowgen ? { fdDeclaration: data.fdDeclaration, fdFlowgen } : {}),
     ...(fdFixtures ? { fdFixturesKey: fdFixtures } : {}),
+    ...(fdFlowgen && data.fdTesting === true ? { fdTesting: true } : {}),
     // The NP's subscriber_id: an FD engine playing the investor app names the issuer under test by it.
     ...(data.subscriberId ? { subscriberId: data.subscriberId } : {}),
   };
