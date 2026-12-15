@@ -105,11 +105,14 @@ export function useNewSessionForm({
         }
         if (data.domain === FD_DOMAIN) {
             const { fdDeclarationText, config: _config, ...rest } = data;
+            const fdDeclaration = parseDeclaration(fdDeclarationText).value as
+                | { participant?: { subscriberId?: string } }
+                | undefined;
             await onSubmit({
                 ...rest,
                 npType: fdNpType(rest.npType),
-                subscriberId: rest.subscriberId?.trim(),
-                fdDeclaration: parseDeclaration(fdDeclarationText).value,
+                subscriberId: fdDeclaration?.participant?.subscriberId?.trim(),
+                fdDeclaration,
             });
             return;
         }

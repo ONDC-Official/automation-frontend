@@ -230,6 +230,13 @@ export const FdDeclarationForm = ({ value, onChange }: { value: Decl; onChange: 
 
     return (
         <div className="space-y-2">
+            <div className="flex flex-wrap gap-3">
+                <Text label="Subscriber id" p={`${P}.subscriberId`} placeholder="your.subscriber.id" />
+            </div>
+            <p className="-mt-1 text-xs text-gray-500">
+                Your registered subscriber id: the workbench finds your signing key in the registry by it and addresses its messages to it.
+            </p>
+
             <Fieldset title="Action groups" field="Participant.actionGroups" why="each group adds its flows; an issuer also gets one refusal per group left out">
                 <Chips p={`${P}.actionGroups`} items={GRP} />
             </Fieldset>

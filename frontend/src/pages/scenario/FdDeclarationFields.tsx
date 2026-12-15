@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import axios, { AxiosError } from "axios";
 import { UseFormRegister, UseFormSetValue, UseFormWatch, FieldErrors } from "react-hook-form";
 import { Button } from "@/components/Shadcn/Button/button";
-import { TextField } from "@/components/Shadcn/TextField";
 import { INewSessionFormValues } from "@/pages/scenario/types";
 import { FdDeclarationForm, blankDeclaration } from "@/pages/scenario/FdDeclarationForm";
 import { FD_DOMAIN, FD_ROLE_OPTIONS, fdNpType, fdRoleLabel } from "@/utils/fd-role";
@@ -64,30 +63,18 @@ export const FdDeclarationFields = ({
     const version = watch("version");
     const npType = watch("npType");
     const text = watch("fdDeclarationText");
-    const subscriberId = watch("subscriberId");
     const role = fdNpType(npType) === "BPP" ? "DEPOSIT_ISSUER" : fdNpType(npType) === "BAP" ? "INVESTOR_APP" : undefined;
 
-    // The declaration follows the app type and subscriber id chosen above: a new one starts blank
-    // for the role; an existing one gets its participant.role and subscriberId kept in step.
+    // The declaration follows the app type chosen above: a new one starts blank for the role; a
+    // declaration for the other role is swapped for this role's blank (keeping its subscriber id).
     useEffect(() => {
         if (!role) return;
-        if (!text || !text.trim()) {
-            setValue("fdDeclarationText", JSON.stringify(blankDeclaration(role, subscriberId?.trim()), null, 2));
-            return;
-        }
         const parsed = parseDeclaration(text).value as Record<string, any> | undefined;
-        if (!parsed) return;
-        const p = parsed.participant ?? {};
-        const sid = subscriberId?.trim();
-        if (p.role === role && (!sid || p.subscriberId === sid)) return;
-        if (p.role !== role) {
-            // Another role: the role's own blank, so no issuer schemes linger on an investor app.
-            setValue("fdDeclarationText", JSON.stringify(blankDeclaration(role, sid), null, 2), { shouldValidate: true });
-            return;
-        }
-        parsed.participant = { ...p, ...(sid ? { subscriberId: sid } : {}) };
-        setValue("fdDeclarationText", JSON.stringify(parsed, null, 2), { shouldValidate: true });
-    }, [role, subscriberId]); // eslint-disable-line react-hooks/exhaustive-deps
+        if (parsed?.participant?.role === role) return;
+        if (text && text.trim() && !parsed) return; // invalid JSON: leave it for the JSON tab
+        const sid = typeof parsed?.participant?.subscriberId === "string" ? parsed.participant.subscriberId : undefined;
+        setValue("fdDeclarationText", JSON.stringify(blankDeclaration(role, sid), null, 2), { shouldValidate: !!parsed });
+    }, [role]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         axios
@@ -161,17 +148,6 @@ export const FdDeclarationFields = ({
                     schemes, bounds, KYC methods, nomination and payment modes.
                 </p>
             </div>
-
-            <TextField
-                label="Enter Subscriber Id"
-                required
-                placeholder="your.subscriber.id"
-                error={errors.subscriberId?.message}
-                {...register("subscriberId", {
-                    validate: (v) =>
-                        domain !== FD_DOMAIN || !!v?.trim() || "Field required for FD",
-                })}
-            />
 
             <div className="flex flex-wrap items-center gap-2">
                 {Object.keys(samples).length > 0 && (
@@ -253,7 +229,13 @@ export const FdDeclarationFields = ({
                 placeholder='{ "participant": { … }, "schemes": [ … ] }'
                 className="w-full rounded-md border border-gray-300 bg-white p-2 font-mono text-xs"
                 {...register("fdDeclarationText", {
-                    validate: (v) => domain !== FD_DOMAIN || (parseDeclaration(v).error ?? true),
+                    validate: (v) => {
+                        if (domain !== FD_DOMAIN) return true;
+                        const parsed = parseDeclaration(v);
+                        if (parsed.error) return parsed.error;
+                        const sid = (parsed.value as { participant?: { subscriberId?: unknown } }).participant?.subscriberId;
+                        return (typeof sid === "string" && sid.trim() !== "") || "Enter your subscriber id (participant.subscriberId)";
+                    },
                 })}
             />
             {errors.fdDeclarationText?.message && (
