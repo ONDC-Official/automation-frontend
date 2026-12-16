@@ -22,7 +22,7 @@ import { API_ROUTES } from "@services/apiRoutes";
 import { AuthContext } from "@/context/authContext";
 import { SCENARIO_GUIDE_STEPS } from "@/pages/scenario/constants";
 import { IScenarioFormData, ISessionResponse, ISavedPrefAPI } from "@/pages/scenario/types";
-import { FD_DOMAIN, findingsOf } from "@/pages/scenario/FdDeclarationFields";
+import { FD_DOMAIN, fdTestingDeclaration, findingsOf } from "@/pages/scenario/FdDeclarationFields";
 import { openSessionInNewTab } from "@/pages/scenario/helpers";
 import NewSessionForm from "@/pages/scenario/NewSessionForm";
 import Spinner from "@/components/Shadcn/Spinner";
@@ -107,13 +107,7 @@ export default function FlowContent() {
                     // FD: both sessions get the same flows, generated from an investor app's
                     // declaration (the form's, else the investor sample); the backend points each
                     // session at the workbench's own investor-app or issuer endpoint.
-                    let declaration = data.fdDeclaration as { participant?: { role?: string } } | undefined;
-                    if (declaration?.participant?.role !== "INVESTOR_APP") {
-                        const samples = await axios.get<{ data: Record<string, unknown> }>(
-                            `${import.meta.env.VITE_BACKEND_URL}/sessions/fd/declaration-samples`
-                        );
-                        declaration = samples.data.data.investor_booking as typeof declaration;
-                    }
+                    const { declaration } = await fdTestingDeclaration(data.fdDeclaration);
                     for (const npType of ["BPP", "BAP"]) {
                         await createAndOpenSession({ ...data, npType, fdTesting: true, fdDeclaration: declaration });
                     }

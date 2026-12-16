@@ -17,8 +17,36 @@ type PlanEntry = {
     group?: string;
     runnable: boolean;
     waitsOn?: string[];
+    /** The workbench can play it against itself (testing mode keeps only these). */
+    selfPlayable?: boolean;
 };
-type Preview = { role?: string; findings: Finding[]; plan: PlanEntry[]; schemeIds?: Record<string, string> };
+type Preview = {
+    role?: string;
+    findings: Finding[];
+    plan: PlanEntry[];
+    schemeIds?: Record<string, string>;
+    /** Checked as a testing-mode session (https://testing) would generate its flows. */
+    testing?: boolean;
+    /** Testing mode replaced a non-investor declaration with the investor sample. */
+    usedSample?: boolean;
+};
+
+/** The form's testing mode: the workbench plays both sides (subscriber URL https://testing). */
+export const isFdTestingUrl = (url: string | undefined): boolean =>
+    ["https://testing", "http://testing"].includes((url ?? "").trim());
+
+/**
+ * The declaration a testing-mode session generates from: both sides get the flows of an investor
+ * app's declaration, so any other declaration is replaced by the investor sample.
+ */
+export async function fdTestingDeclaration(declaration: unknown): Promise<{ declaration: unknown; usedSample: boolean }> {
+    if ((declaration as { participant?: { role?: string } } | undefined)?.participant?.role === "INVESTOR_APP")
+        return { declaration, usedSample: false };
+    const samples = await axios.get<{ data: Record<string, unknown> }>(
+        `${import.meta.env.VITE_BACKEND_URL}/sessions/fd/declaration-samples`
+    );
+    return { declaration: samples.data.data.investor_booking, usedSample: true };
+}
 
 /** The declaration text as JSON, or the parse error. */
 export function parseDeclaration(text: string | undefined): { value?: unknown; error?: string } {
@@ -118,11 +146,21 @@ export const FdDeclarationFields = ({
         }
         setChecking(true);
         try {
+            // Check exactly what the session will get: testing mode generates as the investor app,
+            // from an investor declaration, and keeps only the flows the workbench can self-play.
+            const subscriberUrl = watch("subscriberUrl");
+            const testing = isFdTestingUrl(subscriberUrl);
+            const t = testing ? await fdTestingDeclaration(parsed.value) : { declaration: parsed.value, usedSample: false };
             const r = await axios.post<{ data: Preview }>(
                 `${import.meta.env.VITE_BACKEND_URL}/sessions/fd/preview`,
-                { domain, version, npType: fdNpType(npType), declaration: withFdSubscriberId(parsed.value, watch("subscriberUrl")) }
+                {
+                    domain,
+                    version,
+                    npType: testing ? "BAP" : fdNpType(npType),
+                    declaration: testing ? t.declaration : withFdSubscriberId(t.declaration, subscriberUrl),
+                }
             );
-            setPreview(r.data.data);
+            setPreview({ ...r.data.data, testing, usedSample: t.usedSample });
             setRefusal(undefined);
         } catch (e) {
             const body = (e as AxiosError).response?.data as { message?: string } | undefined;
@@ -136,7 +174,9 @@ export const FdDeclarationFields = ({
         }
     };
 
-    const runnable = preview?.plan.filter((p) => p.runnable) ?? [];
+    const inSession = (p: PlanEntry) => p.runnable && (!preview?.testing || p.selfPlayable === true);
+    const runnable = preview?.plan.filter(inSession) ?? [];
+    const notInTesting = preview?.plan.filter((p) => p.runnable && !inSession(p)) ?? [];
     const blocked = preview?.plan.filter((p) => !p.runnable) ?? [];
 
     return (
@@ -252,7 +292,14 @@ export const FdDeclarationFields = ({
                     <div className="font-semibold text-green-800">
                         {runnable.length} of {preview.plan.length} flows runnable
                         {preview.role ? ` for a ${preview.role}` : ""}
+                        {preview.testing ? " in testing mode" : ""}
                     </div>
+                    {preview.usedSample && (
+                        <div className="text-amber-700">
+                            Testing mode generates both sides from an investor app&apos;s declaration. This one is
+                            not an investor app&apos;s, so the investor sample is used: these are the flows you will get.
+                        </div>
+                    )}
                     <FindingList findings={preview.findings} />
                     <details>
                         <summary className="cursor-pointer text-gray-700">
@@ -266,6 +313,20 @@ export const FdDeclarationFields = ({
                             ))}
                         </ul>
                     </details>
+                    {notInTesting.length > 0 && (
+                        <details>
+                            <summary className="cursor-pointer text-gray-700">
+                                Need a real participant, not in testing mode ({notInTesting.length})
+                            </summary>
+                            <ul className="ml-4 list-disc">
+                                {notInTesting.map((p) => (
+                                    <li key={p.flowId} title={p.why}>
+                                        {p.name} <span className="text-gray-400">a side must deviate on purpose</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </details>
+                    )}
                     {blocked.length > 0 && (
                         <details>
                             <summary className="cursor-pointer text-gray-700">
