@@ -6,6 +6,11 @@ import { DomainVersionUsecaseFields } from "@/pages/scenario/DomainVersionUsecas
 import { trackSchemaValidationForm } from "@/pages/scenario/helpers";
 import { SessionFormActions } from "@/pages/scenario/SessionFormActions";
 import { IManualSessionFormProps } from "@/pages/scenario/types";
+import {
+    FD_DOMAIN,
+    FD_ROLE_OPTIONS,
+    FdDeclarationFields,
+} from "@/pages/scenario/FdDeclarationFields";
 
 export const ManualSessionForm = ({
     domains,
@@ -16,6 +21,7 @@ export const ManualSessionForm = ({
     errors,
     handleSubmit,
     watch,
+    setValue,
     versionOptions,
     usecaseOptions,
     // configOptions,
@@ -93,7 +99,7 @@ export const ManualSessionForm = ({
                         control={control}
                         name="npType"
                         label="Select App Type"
-                        options={["BAP", "BPP"]}
+                        options={watchedDomain === FD_DOMAIN ? FD_ROLE_OPTIONS : ["BAP", "BPP"]}
                         placeholder="App Type"
                         required
                         onValueChange={(value) => trackSchemaValidationForm("Added np type", value)}
@@ -109,6 +115,14 @@ export const ManualSessionForm = ({
                             trackSchemaValidationForm("Added environment", value)
                         }
                     />
+                    {watchedDomain === FD_DOMAIN && (
+                        <FdDeclarationFields
+                            register={register}
+                            setValue={setValue}
+                            watch={watch}
+                            errors={errors}
+                        />
+                    )}
                 </>
                 {/* )} */}
             </FieldGroup>

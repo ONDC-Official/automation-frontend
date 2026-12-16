@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import InfoCard from "@components/ui/info-card";
 import { useReactToPrint } from "react-to-print";
 import { IoMdArrowRoundBack } from "react-icons/io";
+import { npTypeLabel } from "@utils/fd-role";
 
 export function ReportPage({
     sessionId,
@@ -69,7 +70,11 @@ export function ReportPage({
                         Domain: (sessionData?.domain as string) || "-",
                         Usecase: (sessionData?.usecaseId as string) || "-",
                         Version: (sessionData?.version as string) || "-",
-                        "NP Type": (sessionData?.npType as string) || "-",
+                        "NP Type":
+                            npTypeLabel(
+                                sessionData?.domain as string | undefined,
+                                sessionData?.npType as string | undefined
+                            ) || "-",
                         Environment: (sessionData?.env as string) || "-",
                     }}
                 />

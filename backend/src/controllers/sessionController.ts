@@ -10,6 +10,7 @@ import {
 	requestForFlowPermissionService,
 	updateSessionService,
 	setMockSession,
+	SessionRequestError,
 } from "../services/sessionService";
 import { saveLog } from "../utils/console";
 import logger from "@ondc/automation-logger";
@@ -46,6 +47,11 @@ export const createSession = async (req: Request, res: Response) => {
 			message: response,
 		});
 	} catch (error: any) {
+		if (error instanceof SessionRequestError) {
+			logger.info("Session refused", getLoggerMeta(req), error.body);
+			res.status(error.status).send(error.body);
+			return;
+		}
 		logger.error("Error creating session", getLoggerMeta(req), error);
 		res
 			.status(500)
