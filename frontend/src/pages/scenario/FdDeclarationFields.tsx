@@ -90,6 +90,7 @@ export const FdDeclarationFields = ({
     const domain = watch("domain");
     const version = watch("version");
     const npType = watch("npType");
+    const testingUrl = isFdTestingUrl(watch("subscriberUrl"));
     const text = watch("fdDeclarationText");
     const role = fdNpType(npType) === "BPP" ? "DEPOSIT_ISSUER" : fdNpType(npType) === "BAP" ? "INVESTOR_APP" : undefined;
 
@@ -113,11 +114,11 @@ export const FdDeclarationFields = ({
             .catch(() => setSamples({}));
     }, []);
 
-    // A changed declaration or role makes the last check stale.
+    // A changed declaration, role, version or testing mode (subscriber URL) makes the last check stale.
     useEffect(() => {
         setPreview(undefined);
         setRefusal(undefined);
-    }, [text, npType, version]);
+    }, [text, npType, version, testingUrl]);
 
     const load = (value: unknown) => {
         // A sample or file names its own role: the app type follows it.
