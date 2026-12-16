@@ -65,7 +65,18 @@ import {
     type SideViewState,
 } from "@components/DomainFlowRunner/MetadataUtils";
 
-function RenderFlows({ flows, subUrl, sessionId, newSession }: IRenderFlowsProps) {
+function RenderFlows({
+    flows,
+    subUrl,
+    sessionId,
+    newSession,
+    hideReportActions = false,
+    hideSettings = false,
+    analyticsCategory = "SCENARIO_TESTING-FLOWS",
+    headerSlot,
+    renderFlowBadge,
+    renderFlowStartHint,
+}: IRenderFlowsProps) {
     const dispatch = useAppDispatch();
     const selectedTags = useAppSelector(selectFlowFilterTags(sessionId));
     const {
@@ -470,6 +481,7 @@ function RenderFlows({ flows, subUrl, sessionId, newSession }: IRenderFlowsProps
     // per page load (autoGenerateAttemptedRef) so a slow/ACK'd generation isn't
     // re-triggered on the next tick.
     useEffect(() => {
+        if (hideReportActions) return;
         if (gotReport || autoGenerateAttemptedRef.current) return;
         if (!sessionData?.domain || !sessionData?.version || !sessionData?.usecaseId) return;
 
@@ -513,7 +525,7 @@ function RenderFlows({ flows, subUrl, sessionId, newSession }: IRenderFlowsProps
             cancelled = true;
             clearInterval(interval);
         };
-    }, [gotReport, sessionData, sessionId, subUrl, flows, user]);
+    }, [gotReport, sessionData, sessionId, subUrl, flows, user, hideReportActions]);
 
     const openSettings = () => {
         setSettingsDraft({
@@ -623,14 +635,16 @@ function RenderFlows({ flows, subUrl, sessionId, newSession }: IRenderFlowsProps
                                 }
                                 headerActions={
                                     <div className="flex flex-wrap items-center justify-end gap-2">
-                                        <Button
-                                            size="sm"
-                                            variant="secondary"
-                                            className="rounded-full"
-                                            onClick={openSettings}
-                                        >
-                                            <Cog6ToothIcon className="size-4 text-brand-normal" />
-                                        </Button>
+                                        {hideSettings ? null : (
+                                            <Button
+                                                size="sm"
+                                                variant="secondary"
+                                                className="rounded-full"
+                                                onClick={openSettings}
+                                            >
+                                                <Cog6ToothIcon className="size-4 text-brand-normal" />
+                                            </Button>
+                                        )}
                                         {newSession ? (
                                             <Button
                                                 size="sm"
@@ -643,45 +657,56 @@ function RenderFlows({ flows, subUrl, sessionId, newSession }: IRenderFlowsProps
                                                 New Session
                                             </Button>
                                         ) : null}
-                                        <Button
-                                            size="sm"
-                                            onClick={() => {
-                                                trackEvent({
-                                                    category: "SCENARIO_TESTING-FLOWS",
-                                                    action: "Generate report",
-                                                });
-                                                setIsReportDialogOpen(true);
-                                            }}
-                                            disabled={!isFlowStopped}
-                                        >
-                                            <DocumentTextIcon className="size-4" />
-                                            Generate Report
-                                        </Button>
-                                        <Button
-                                            size="sm"
-                                            onClick={async () => {
-                                                setIsViewingReport(true);
-                                                try {
-                                                    const response = await triggerGetReport({
-                                                        sessionId,
-                                                    }).unwrap();
-                                                    const decodedHtml = response.data;
-                                                    openReportInNewTab(decodedHtml, sessionId);
-                                                } catch (error) {
-                                                    console.error(
-                                                        "Failed to fetch or open report:",
-                                                        error
-                                                    );
-                                                    toast.error("Failed to load the report");
-                                                } finally {
-                                                    setIsViewingReport(false);
-                                                }
-                                            }}
-                                            disabled={!gotReport || isViewingReport}
-                                        >
-                                            <EyeIcon className="size-4" />
-                                            View Report
-                                        </Button>
+                                        {hideReportActions ? null : (
+                                            <>
+                                                <Button
+                                                    size="sm"
+                                                    onClick={() => {
+                                                        trackEvent({
+                                                            category: analyticsCategory,
+                                                            action: "Generate report",
+                                                        });
+                                                        setIsReportDialogOpen(true);
+                                                    }}
+                                                    disabled={!isFlowStopped}
+                                                >
+                                                    <DocumentTextIcon className="size-4" />
+                                                    Generate Report
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    onClick={async () => {
+                                                        setIsViewingReport(true);
+                                                        try {
+                                                            const response = await triggerGetReport(
+                                                                {
+                                                                    sessionId,
+                                                                }
+                                                            ).unwrap();
+                                                            const decodedHtml = response.data;
+                                                            openReportInNewTab(
+                                                                decodedHtml,
+                                                                sessionId
+                                                            );
+                                                        } catch (error) {
+                                                            console.error(
+                                                                "Failed to fetch or open report:",
+                                                                error
+                                                            );
+                                                            toast.error(
+                                                                "Failed to load the report"
+                                                            );
+                                                        } finally {
+                                                            setIsViewingReport(false);
+                                                        }
+                                                    }}
+                                                    disabled={!gotReport || isViewingReport}
+                                                >
+                                                    <EyeIcon className="size-4" />
+                                                    View Report
+                                                </Button>
+                                            </>
+                                        )}
                                         {newSession ? (
                                             <Button
                                                 size="sm"
@@ -737,6 +762,8 @@ function RenderFlows({ flows, subUrl, sessionId, newSession }: IRenderFlowsProps
                     )}
                 </div>
 
+                {headerSlot}
+
                 <div className="grid flex-1 grid-cols-1 gap-4 pb-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                     <div className="min-w-0 flex flex-col gap-3 overflow-y-auto">
                         {filteredFlows.map((flow: Flow) => (
@@ -754,6 +781,9 @@ function RenderFlows({ flows, subUrl, sessionId, newSession }: IRenderFlowsProps
                                 onFlowClearSettled={handleClearFlowSettled}
                                 shouldForceFreshStart={shouldForceFreshStart}
                                 onFreshStartConsumed={handleFreshStartConsumed}
+                                analyticsCategory={analyticsCategory}
+                                titleBadge={renderFlowBadge?.(flow.id)}
+                                startHint={renderFlowStartHint?.(flow.id)}
                             />
                         ))}
                     </div>

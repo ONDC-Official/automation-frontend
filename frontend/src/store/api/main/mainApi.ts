@@ -25,6 +25,7 @@ export const mainApi = createApi({
         "ValidationTable",
         "Changelog",
         "Docs",
+        "GcrSession",
     ],
     endpoints: () => ({}),
 });

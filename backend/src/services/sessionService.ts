@@ -176,7 +176,6 @@ export const updateSessionService = async (
     domain,
     subscriberUrl,
     env,
-    sessionDifficulty,
     activeFlow,
     activeStep,
   } = data;
@@ -191,6 +190,10 @@ export const updateSessionService = async (
 
     const session: SessionCache = JSON.parse(sessionData);
     const previousSettings = session.sessionDifficulty;
+    // A GCR compliance session keeps the settings it was created with.
+    const sessionDifficulty = session.sessionDifficulty?.gcrMode
+      ? undefined
+      : data.sessionDifficulty;
 
     // Update session data fields
     if (subscriberId) session.subscriberId = subscriberId;

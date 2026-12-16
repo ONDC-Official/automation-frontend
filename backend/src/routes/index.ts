@@ -18,6 +18,7 @@ import scenarioPreferencesRoutes from "./scenarioPreferencesRoutes";
 import reportsRoutes from "./reportsRoutes";
 import dashboardRoutes from "./dashboardRoutes"; // Import business dashboard routes
 import portalRoutes from "./portalRoutes"; // Import Portal Integration API (NP Portal)
+import gcrRoutes from "./gcrRoutes"; // Import GCR compliance routes
 const router = Router();
 
 // Mount session-related routes
@@ -28,6 +29,8 @@ router.use("/unit", unitRoutes);
 router.use("/db", dbRoutes);
 // Business dashboard: shared-password auth + read-only proxy onto automation-db
 router.use("/dashboard", dashboardRoutes);
+// GCR compliance page: its own sessions, flows and report
+router.use("/gcr", gcrRoutes);
 router.use("/config", configRoutes);
 router.use("/seller", sellerRoutes); // Add seller routes
 router.use("/images", imageRoutes); // Add image routes

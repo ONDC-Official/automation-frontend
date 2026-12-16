@@ -20,6 +20,12 @@ export interface IFlowRunAccordionProps {
     shouldForceFreshStart: (flowId: string) => boolean;
     /** Call after a forced fresh Start succeeds so later Starts can resume again. */
     onFreshStartConsumed: (flowId: string) => void;
+    /** GA category for this flow's events. Default: "SCENARIO_TESTING-FLOWS". */
+    analyticsCategory?: string;
+    /** Shown next to the flow's title. */
+    titleBadge?: ReactNode;
+    /** When set, replaces the Start button: the flow is started from outside the page. */
+    startHint?: ReactNode;
 }
 
 export interface IRenderFlowsProps {
@@ -27,6 +33,18 @@ export interface IRenderFlowsProps {
     subUrl: string;
     sessionId: string;
     newSession?: () => void;
+    /** Hide Generate/View Report and skip the automatic report (the page has its own). */
+    hideReportActions?: boolean;
+    /** Hide the settings button (the session's settings are locked). */
+    hideSettings?: boolean;
+    /** GA category for runner events. Default: "SCENARIO_TESTING-FLOWS". */
+    analyticsCategory?: string;
+    /** Rendered above the flow list. */
+    headerSlot?: ReactNode;
+    /** Shown next to a flow's title. */
+    renderFlowBadge?: (flowId: string) => ReactNode;
+    /** When it returns something for a flow, that replaces the flow's Start button. */
+    renderFlowStartHint?: (flowId: string) => ReactNode;
 }
 
 export interface ISessionSidePanelProps {

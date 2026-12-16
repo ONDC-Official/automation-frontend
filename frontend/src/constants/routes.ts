@@ -34,6 +34,10 @@ export const ROUTES = {
     PROFILE_HISTORY: "/profile/history",
     /** Issue, inspect and revoke the user's MCP API key. */
     PROFILE_MCP_KEY: "/profile/mcp-key",
+    /** GCR compliance: setup form, or the run view with `?sessionId=`. */
+    GCR_COMPLIANCE: "/gcr-compliance",
+    /** Public page for one stored GCR compliance report (the verify link). */
+    GCR_REPORT: "/gcr-compliance/report/:reportId",
     SELLER_ONBOARDING: "/seller-onboarding",
     PLAYGROUND: "/playground",
     HISTORY: "/history",
@@ -75,6 +79,10 @@ export function getDeveloperGuideUseCasePath(
 
 export function getDeveloperGuideDocPath(slug: string): string {
     return `/developer-guide/docs/${slug}`;
+}
+
+export function getGcrReportPath(reportId: string): string {
+    return `/gcr-compliance/report/${encodeURIComponent(reportId)}`;
 }
 
 export function getDeveloperGuideValidationsPath(domain: string, version: string): string {

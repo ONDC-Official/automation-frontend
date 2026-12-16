@@ -50,6 +50,18 @@ export const API_ROUTES = {
         SESSION_PAYLOADS: (sessionId: string) => `/db/sessions/${sessionId}/payloads`,
     },
 
+    // GCR compliance routes
+    GCR: {
+        DOMAINS: "/gcr/domains",
+        SESSIONS: "/gcr/sessions",
+        SESSION: (sessionId: string) => `/gcr/sessions/${encodeURIComponent(sessionId)}`,
+        EVALUATE: (sessionId: string) => `/gcr/sessions/${encodeURIComponent(sessionId)}/evaluate`,
+        REPORT: (sessionId: string) => `/gcr/sessions/${encodeURIComponent(sessionId)}/report`,
+        TEST_PULL: (sessionId: string) =>
+            `/gcr/sessions/${encodeURIComponent(sessionId)}/test-pull`,
+        REPORT_BY_ID: (reportId: string) => `/gcr/reports/${encodeURIComponent(reportId)}`,
+    },
+
     // Config routes
     CONFIG: {
         SCENARIO_FORM_DATA: "/config/senarioFormData",
