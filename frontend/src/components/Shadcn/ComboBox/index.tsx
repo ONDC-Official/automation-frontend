@@ -1,13 +1,16 @@
 import { Controller, FieldValues } from "react-hook-form";
 
-import { normalizeComboBoxOptions } from "@components/Shadcn/ComboBox/combo-box-options";
+import {
+    comboBoxOptionOf,
+    normalizeComboBoxOptions,
+} from "@components/Shadcn/ComboBox/combo-box-options";
+import { ComboBoxOptionItem } from "@components/Shadcn/ComboBox/combo-box-option-item";
 import { Field, FieldError, FieldLabel } from "@components/Shadcn/TextField/field";
 import {
     Combobox as ShadCnComboBox,
     ComboboxInput,
     ComboboxContent,
     ComboboxEmpty,
-    ComboboxItem,
     ComboboxList,
 } from "@components/Shadcn/ComboBox/combobox";
 import { IComboBoxProps } from "@components/Shadcn/ComboBox/types";
@@ -86,9 +89,10 @@ export const ComboBox = <T extends FieldValues>({
                                     <ComboboxEmpty>No items found.</ComboboxEmpty>
                                     <ComboboxList>
                                         {(item) => (
-                                            <ComboboxItem key={item} value={item}>
-                                                {getLabel(item)}
-                                            </ComboboxItem>
+                                            <ComboBoxOptionItem
+                                                key={item}
+                                                option={comboBoxOptionOf(normalizedOptions, item)}
+                                            />
                                         )}
                                     </ComboboxList>
                                 </ComboboxContent>
@@ -152,9 +156,10 @@ export const ComboBox = <T extends FieldValues>({
                                 <ComboboxEmpty>No items found.</ComboboxEmpty>
                                 <ComboboxList>
                                     {(item) => (
-                                        <ComboboxItem key={item} value={item}>
-                                            {getLabel(item)}
-                                        </ComboboxItem>
+                                        <ComboBoxOptionItem
+                                            key={item}
+                                            option={comboBoxOptionOf(normalizedOptions, item)}
+                                        />
                                     )}
                                 </ComboboxList>
                             </ComboboxContent>
