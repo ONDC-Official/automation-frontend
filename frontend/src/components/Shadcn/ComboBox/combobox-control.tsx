@@ -3,13 +3,14 @@ import {
     ComboboxContent,
     ComboboxEmpty,
     ComboboxInput,
-    ComboboxItem,
     ComboboxList,
 } from "@components/Shadcn/ComboBox/combobox";
 import {
     ComboBoxOptionInput,
+    comboBoxOptionOf,
     normalizeComboBoxOptions,
 } from "@components/Shadcn/ComboBox/combo-box-options";
+import { ComboBoxOptionItem } from "@components/Shadcn/ComboBox/combo-box-option-item";
 import { Field, FieldError, FieldLabel } from "@components/Shadcn/TextField/field";
 import { cn } from "@/lib/utils";
 
@@ -70,9 +71,10 @@ export const ComboBoxControl = ({
                     <ComboboxEmpty>No items found.</ComboboxEmpty>
                     <ComboboxList>
                         {(item) => (
-                            <ComboboxItem key={item} value={item}>
-                                {getLabel(item)}
-                            </ComboboxItem>
+                            <ComboBoxOptionItem
+                                key={item}
+                                option={comboBoxOptionOf(normalizedOptions, item)}
+                            />
                         )}
                     </ComboboxList>
                 </ComboboxContent>

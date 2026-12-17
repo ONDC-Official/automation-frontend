@@ -245,6 +245,8 @@ export const upsertSessionInDb = async (
     domain?: string;
     version?: string;
     settings?: Record<string, boolean>;
+    sessionType?: "GCR_COMPLIANCE";
+    compliance?: Record<string, unknown>;
     // No `flowMap` here, on purpose. automation-db's `SessionDetails.flowMap` is a
     // per-flow verdict map (`flowId -> "PASS" | "FAIL"`) written solely by the report
     // service. This BFF has no verdicts to report, and the field it would naturally
