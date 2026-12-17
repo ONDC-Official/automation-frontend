@@ -8,7 +8,8 @@ import {
     INewSessionFormValues,
 } from "@pages/scenario/types";
 import { trackSchemaValidationForm } from "@pages/scenario/helpers";
-import { validateConfigName } from "@pages/scenario/savedConfig";
+import { generateConfigName, validateConfigName } from "@pages/scenario/savedConfig";
+import { NP_PORTAL_DRAFT_SOURCE } from "@pages/scenario/npPortalLink";
 import { useOrganisationOptions } from "@pages/scenario/OrganisationField";
 import { useActiveOrganisation } from "@hooks/useActiveOrganisation";
 import { useAppDispatch, useAppSelector } from "@store/hooks";
@@ -80,6 +81,9 @@ export function useNewSessionForm({
 
     const watchedDomain = watch("domain");
     const watchedVersion = watch("version");
+    // Pre-filled from NP Portal's link: the name may be left empty (one is generated).
+    // Everywhere else a logged-in user must name the config.
+    const isConfigNameOptional = canSaveConfig && watch("source") === NP_PORTAL_DRAFT_SOURCE;
 
     const versionOptions = useMemo(() => {
         const domain = domains.find((d) => d.key === watchedDomain);
@@ -161,7 +165,11 @@ export function useNewSessionForm({
         values: INewSessionFormValues,
         quiet = false
     ): Promise<boolean> => {
-        const nameError = validateConfigName(values.configName ?? "", existingConfigNames);
+        let name = (values.configName ?? "").trim();
+        if (!name && values.source === NP_PORTAL_DRAFT_SOURCE) {
+            name = generateConfigName(values, existingConfigNames);
+        }
+        const nameError = validateConfigName(name, existingConfigNames);
         if (nameError) {
             setError("configName", { type: "validate", message: nameError });
             return false;
@@ -170,7 +178,7 @@ export function useNewSessionForm({
         setIsSavingConfig(true);
         try {
             const saved = await onSaveConfig(
-                values.configName!.trim(),
+                name,
                 {
                     subscriberUrl: values.subscriberUrl,
                     domain: values.domain,
@@ -200,6 +208,8 @@ export function useNewSessionForm({
         if (canSaveConfig && onSaveConfig) {
             const canContinue = await saveFormAsConfig(data, true);
             if (!canContinue) return;
+            // Submitted: the portal's "name is optional" ends with this form.
+            setValue("source", "");
         }
         if (isLoggedIn && data.config) {
             const [domain, type, uri] = data.config.split(" - ");
@@ -281,6 +291,7 @@ export function useNewSessionForm({
             handleSubmit,
             watch,
             canSaveConfig,
+            isConfigNameOptional,
             isSavingConfig,
             onSaveConfig: handleSaveConfig,
             onConfigNameChange: () => clearErrors("configName"),

@@ -1,6 +1,10 @@
 import type { IDomain } from "@pages/schema-validation/types";
 import type { ScenarioFormDraft } from "@store/slices/scenarioDraftSlice";
 import type { IConfigCardItem } from "@pages/scenario/types";
+import type { IUserOrganisation } from "@/types/user";
+
+/** Marks a New session draft that NP Portal's link pre-filled: its config name is optional. */
+export const NP_PORTAL_DRAFT_SOURCE = "np_portal";
 
 /**
  * NP Portal's "Continue to Workbench" button opens /scenario with a card's
@@ -75,6 +79,25 @@ const sameText = (a: string, b: string): boolean =>
     a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
+ * Which of the user's organisations the link belongs to: the first whose NP Portal
+ * configs (sent by ONDC login, via /auth/api/me) have the same subscriber URL,
+ * domain and role. Undefined means the link is not this user's, so it must not be
+ * opened or pre-filled. Nothing in the link itself is trusted as an identity.
+ */
+export const findOwnerOrganisation = (
+    organisations: IUserOrganisation[],
+    link: INpPortalLink
+): IUserOrganisation | undefined =>
+    organisations.find((org) =>
+        (org.configs ?? []).some(
+            (config) =>
+                sameUrl(config.subscriberUrl ?? "", link.subscriberUrl) &&
+                sameText(config.domain ?? "", link.domain) &&
+                (config.npType ?? "").trim().toUpperCase() === link.npType
+        )
+    );
+
+/**
  * The user's own config card for what NP Portal sent: same subscriber URL, domain
  * and role. NP Portal doesn't send a version or use case, so several cards can
  * match; the first one in the list order wins.
@@ -110,4 +133,6 @@ export const npPortalLinkToDraft = (
     env: "PRE-PRODUCTION",
     orgId: "",
     config: "",
+    configName: "",
+    source: NP_PORTAL_DRAFT_SOURCE,
 });
