@@ -12,6 +12,7 @@ import { ROUTES } from "@constants/routes";
 import { ENV_OPTIONS, PROFILE_PAGE_COPY } from "@pages/user-profile/constants";
 import { DomainVersionUsecaseFields } from "@pages/scenario/DomainVersionUsecaseFields";
 import { OrganisationField } from "@pages/scenario/OrganisationField";
+import { validateConfigName } from "@pages/scenario/savedConfig";
 import type { INewConfigFormProps, ScenarioPreferences } from "@pages/user-profile/types";
 
 export const NewConfigForm = ({
@@ -59,12 +60,13 @@ export const NewConfigForm = ({
                             control={control}
                             name="configName"
                             label="Config Name"
-                            required
+                            required="Enter a name to save this config"
                             placeholder="e.g. my-test-config"
                             rules={{
+                                // The same rules as Scenario Testing and the login service.
                                 validate: (value: string) =>
-                                    !savedPrefs[value.trim()] ||
-                                    "A configuration with this name already exists, choose a different name",
+                                    validateConfigName(value ?? "", Object.keys(savedPrefs)) ??
+                                    true,
                             }}
                         />
                     ) : null}

@@ -31,6 +31,7 @@ const renderWithStore = (ui: React.ReactElement, auth: Partial<IAuthState> = {})
                 isLoginPending: false,
                 postLoginRedirect: null,
                 activeOrgId: null,
+                npPortalAutoLogin: null,
                 ...auth,
             },
         },
@@ -52,6 +53,7 @@ describe("active organisation in the login store", () => {
         isLoginPending: false,
         postLoginRedirect: null,
         activeOrgId: "99001",
+        npPortalAutoLogin: null,
         ...over,
     });
 

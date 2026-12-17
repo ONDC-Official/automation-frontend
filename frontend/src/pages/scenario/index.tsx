@@ -9,6 +9,7 @@ import { ReportPage } from "@pages/scenario/ReportPage";
 import { isTestingSubscriberUrl, testingPairSessions } from "@pages/scenario/testingSubscriber";
 import {
     findConfigForLink,
+    findOwnerOrganisation,
     npPortalLinkSearch,
     npPortalLinkToDraft,
     parseNpPortalLink,
@@ -36,7 +37,9 @@ import {
     usePutCacheDataMutation,
     useLazyGetSessionByIdQuery,
     useSaveScenarioPreferenceMutation,
+    useGetLoginProviderQuery,
 } from "@store/api";
+import { useNpPortalAutoLogin } from "@pages/scenario/hooks/useNpPortalAutoLogin";
 import { useAuth } from "@hooks/useAuth";
 import { useActiveOrganisation } from "@hooks/useActiveOrganisation";
 import { useGitHubLogin } from "@hooks/useGitHubLogin";
@@ -73,7 +76,7 @@ const Scenario = () => {
     const [isFormSubmitted, setIsFormSubmitted] = useState(false);
     const [domains, setDomains] = useState<IDomain[]>([]);
     const { sessionId: contextSessionId } = useSession();
-    const { user, token, isAuthLoading } = useAuth();
+    const { user, token, isAuthLoading, logout } = useAuth();
     const { startLogin, isLoginRedirecting } = useGitHubLogin();
     const [searchParams] = useSearchParams();
     const dispatch = useAppDispatch();
@@ -104,7 +107,13 @@ const Scenario = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const isNewSessionOpen = searchParams.get("view") === "new";
+    const persistedNewSession = useAppSelector((s) => s.scenarioDraft.newSession);
     const openNewSession = () => {
+        // Opened here, not from NP Portal's link: the config name is required again.
+        if (persistedNewSession?.source) {
+            const { source: _source, ...rest } = persistedNewSession;
+            dispatch(setNewSessionDraft(rest));
+        }
         const params = new URLSearchParams(searchParams);
         params.set("view", "new");
         navigate({ search: params.toString() }, { state: { openedFromScenario: true } });
@@ -313,7 +322,7 @@ const Scenario = () => {
     // user's saved profile configs. Nothing extra is fetched: both are already loaded.
     // Only the organisation the user is working for: its NP Portal configs, and saved
     // configs made for it (or saved without an organisation).
-    const { activeOrganisation } = useActiveOrganisation();
+    const { organisations, activeOrganisation, setActiveOrganisation } = useActiveOrganisation();
     const activeOrgId = activeOrganisation?.organisationId;
     const { npPortalConfigs, savedPreferences: visibleSavedPreferences } = useMemo(
         () => configsForOrganisation(npPortalConfigsFromUser(user), savedPreferences, activeOrgId),
@@ -343,24 +352,65 @@ const Scenario = () => {
     }, [isDeepLinkHandled, isInitializing, initialSavedConfigKey, savedPreferences]);
 
     // NP Portal's "Continue to Workbench" links here with the card's subscriber URL, domain
-    // and role (Base64). Once the user is signed in and their configs are loaded: open the
-    // matching config's details, or else the New session form pre-filled with what was sent.
+    // and role (Base64). Once the user is signed in and their configs are loaded, the link
+    // is used only if one of the user's own organisations has that config (as ONDC login
+    // sent it): that organisation becomes the active one, then the matching config's
+    // details open, or else the New session form pre-filled with what was sent. A link
+    // from a different account logs the user out, keeping the link in the address bar:
+    // the automatic "Login via ONDC" below then signs in the NP Portal account and brings
+    // it back here (once per link and wait, so a wrong account coming back can't loop).
+    // Nothing is filled in for the wrong account.
     // The link's params are then dropped (replacing the entry), so a refresh or Back doesn't
     // run it again; a login that happens first brings the user back to the full link.
     const npPortalLink = useMemo(() => parseNpPortalLink(searchParams), [searchParams]);
     useEffect(() => {
         if (!npPortalLink || !user || isAuthLoading || isInitializing) return;
         const rest = withoutNpPortalLink(searchParams);
+        const owner = findOwnerOrganisation(organisations, npPortalLink);
+        if (!owner) {
+            logout();
+            return;
+        }
+        if (owner.organisationId !== activeOrgId) {
+            // Runs again once that organisation's configs are the ones listed.
+            setActiveOrganisation(owner.organisationId);
+            return;
+        }
         const match = findConfigForLink(configCards, npPortalLink);
         if (match) {
             selectConfig(match.id);
+            rest.delete("view");
         } else {
             dispatch(setNewSessionDraft(npPortalLinkToDraft(npPortalLink, domains)));
             rest.set("view", "new");
         }
         navigate({ search: rest.toString() }, { replace: true });
-    }, [npPortalLink, user, isAuthLoading, isInitializing, configCards, domains]);
+    }, [
+        npPortalLink,
+        user,
+        isAuthLoading,
+        isInitializing,
+        organisations,
+        activeOrgId,
+        configCards,
+        domains,
+    ]);
     const loginReturnTo = `${ROUTES.SCENARIO}${npPortalLinkSearch(searchParams)}`;
+
+    // Arriving from NP Portal while logged out here: the user is already signed in
+    // to NP Portal, so start "Login via ONDC" for them instead of showing the login box.
+    const { data: loginProviderData, isLoading: isLoginProviderLoading } =
+        useGetLoginProviderQuery();
+    const isAutoLoginPending = useNpPortalAutoLogin({
+        linkSearch: npPortalLink ? npPortalLinkSearch(searchParams) : "",
+        isLoggedIn: Boolean(user),
+        isAuthLoading,
+        provider: loginProviderData?.provider,
+        isProviderLoading: isLoginProviderLoading,
+        isGuest: isNewSessionOpen,
+        isLoginRedirecting,
+        startLogin: () => startLogin(loginReturnTo),
+    });
 
     // Open at the top on refresh: the browser's native
     // scroll restoration fires after mount and would re-scroll to the old position,
@@ -576,7 +626,7 @@ const Scenario = () => {
                         </Button>
                     </div>
 
-                    {isInitializing ? (
+                    {isInitializing || isAutoLoginPending ? (
                         <div className="flex items-center justify-center py-10">
                             <Spinner />
                         </div>

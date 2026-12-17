@@ -1,7 +1,9 @@
 import type { IDomain } from "@pages/schema-validation/types";
 import type { IConfigCardItem } from "@pages/scenario/types";
+import type { IUserOrganisation } from "@/types/user";
 import {
     findConfigForLink,
+    findOwnerOrganisation,
     npPortalLinkSearch,
     npPortalLinkToDraft,
     parseNpPortalLink,
@@ -155,5 +157,58 @@ describe("npPortalLinkToDraft", () => {
         );
         expect(draft.subscriberUrl).toBe("https://Paytm.com/test");
         expect(draft.domain).toBe("");
+    });
+});
+
+describe("findOwnerOrganisation", () => {
+    const org = (
+        organisationId: string,
+        configs: { subscriberUrl?: string; domain?: string; npType?: string }[]
+    ) => ({ organisationId, organisationName: organisationId, configs }) as IUserOrganisation;
+    const sent = parseNpPortalLink(link("https://Shop.example.com/", "ondc:ret10", "BPP"))!;
+
+    it("finds the organisation whose NP Portal config matches, ignoring http(s), case and a trailing slash", () => {
+        const orgs = [
+            org("1", [{ subscriberUrl: "https://other.com", domain: "ONDC:RET10", npType: "BPP" }]),
+            org("2", [
+                { subscriberUrl: "http://shop.example.com", domain: "ONDC:RET10", npType: "bpp" },
+            ]),
+        ];
+        expect(findOwnerOrganisation(orgs, sent)?.organisationId).toBe("2");
+    });
+
+    it.each([
+        [
+            "another URL",
+            { subscriberUrl: "https://shop.example.org", domain: "ONDC:RET10", npType: "BPP" },
+        ],
+        [
+            "another domain",
+            { subscriberUrl: "https://shop.example.com", domain: "ONDC:RET11", npType: "BPP" },
+        ],
+        [
+            "another role",
+            { subscriberUrl: "https://shop.example.com", domain: "ONDC:RET10", npType: "BAP" },
+        ],
+    ])("is undefined for a config with %s (a different account's link)", (_label, config) => {
+        expect(findOwnerOrganisation([org("1", [config])], sent)).toBeUndefined();
+    });
+
+    it("is undefined for a user without organisations or NP Portal configs", () => {
+        expect(findOwnerOrganisation([], sent)).toBeUndefined();
+        expect(
+            findOwnerOrganisation([{ organisationId: "1" } as IUserOrganisation], sent)
+        ).toBeUndefined();
+    });
+});
+
+describe("npPortalLinkToDraft marks the draft as from NP Portal", () => {
+    it("so its config name is optional", () => {
+        const draft = npPortalLinkToDraft(
+            parseNpPortalLink(link("https://a.com", "ONDC:RET10", "BAP"))!,
+            []
+        );
+        expect(draft.source).toBe("np_portal");
+        expect(draft.configName).toBe("");
     });
 });
