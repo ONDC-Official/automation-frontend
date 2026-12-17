@@ -17,6 +17,7 @@ export const ManualSessionForm = ({
     handleSubmit,
     watch,
     canSaveConfig,
+    isConfigNameOptional = false,
     isSavingConfig,
     onSaveConfig,
     onConfigNameChange,
@@ -75,9 +76,15 @@ export const ManualSessionForm = ({
                         <TextField
                             control={control}
                             name="configName"
-                            label="Config name"
-                            required
-                            placeholder="e.g. my-test-config"
+                            label={isConfigNameOptional ? "Config name (optional)" : "Config name"}
+                            required={
+                                isConfigNameOptional ? false : "Enter a name to save this config"
+                            }
+                            placeholder={
+                                isConfigNameOptional
+                                    ? "Leave empty to name it for you"
+                                    : "e.g. my-test-config"
+                            }
                             tooltip={FIELD_TOOLTIPS.configName}
                             floatingLabel
                             onValueChange={onConfigNameChange}

@@ -1,5 +1,6 @@
 import {
     CONFIG_NAME_MAX_LENGTH,
+    generateConfigName,
     mapSavedPreferences,
     toPreferencePayload,
     validateConfigName,
@@ -81,5 +82,47 @@ describe("toPreferencePayload / mapSavedPreferences", () => {
             ...form,
             subscriberUrl: "https://shop.example.com/ondc",
         });
+    });
+});
+
+describe("generateConfigName", () => {
+    const data = {
+        domain: "ONDC:RET10",
+        npType: "BPP",
+        subscriberUrl: "https://shop.example.com/ondc/",
+    };
+
+    it("is <domain>-<role>-<host>, and passes the name rules", () => {
+        const name = generateConfigName(data, []);
+        expect(name).toBe("ONDC-RET10-BPP-shop.example.com");
+        expect(validateConfigName(name, [])).toBeNull();
+    });
+
+    it("adds -2, -3, ... when the name is taken (ignoring case)", () => {
+        expect(generateConfigName(data, ["ondc-ret10-bpp-shop.example.com"])).toBe(
+            "ONDC-RET10-BPP-shop.example.com-2"
+        );
+        expect(
+            generateConfigName(data, [
+                "ONDC-RET10-BPP-shop.example.com",
+                "ONDC-RET10-BPP-shop.example.com-2",
+            ])
+        ).toBe("ONDC-RET10-BPP-shop.example.com-3");
+    });
+
+    it("stays within the length limit for a very long address, even with a number added", () => {
+        const long = { ...data, subscriberUrl: `https://${"x".repeat(80)}.example.com` };
+        const first = generateConfigName(long, []);
+        const second = generateConfigName(long, [first]);
+        expect(validateConfigName(first, [])).toBeNull();
+        expect(validateConfigName(second, [first])).toBeNull();
+    });
+
+    it("drops characters the name rules don't allow", () => {
+        const name = generateConfigName(
+            { domain: "nic2004:60232", npType: "BAP", subscriberUrl: "http://my shop.com:8080/x" },
+            []
+        );
+        expect(validateConfigName(name, [])).toBeNull();
     });
 });

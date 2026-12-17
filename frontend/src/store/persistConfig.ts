@@ -17,9 +17,12 @@ export const frameworkHealthPersistConfig: PersistConfig<IFrameworkHealthState> 
     storage: sessionStorage,
 };
 
-/** Persist auth token and in-flight OAuth flag — user profile is owned by the RTK Query `getMe` cache. */
+/**
+ * Persist auth token and in-flight OAuth flag — user profile is owned by the RTK Query `getMe` cache.
+ * npPortalAutoLogin must survive the trip to the login page so a failed login doesn't loop.
+ */
 export const authPersistConfig: PersistConfig<IAuthState> = {
     key: "auth",
     storage,
-    whitelist: ["token", "isLoginPending", "postLoginRedirect", "activeOrgId"],
+    whitelist: ["token", "isLoginPending", "postLoginRedirect", "activeOrgId", "npPortalAutoLogin"],
 };

@@ -42,10 +42,25 @@ const DOMAINS = [
     { key: "ONDC:RET10", version: [{ key: "1.2.5", usecase: ["GROCERY"] }] },
 ] as unknown as IDomain[];
 
-const renderForm = (props: { existingConfigNames?: string[]; onSaveConfig?: jest.Mock } = {}) => {
+const renderForm = (
+    props: {
+        existingConfigNames?: string[];
+        onSaveConfig?: jest.Mock;
+        draft?: Record<string, string>;
+    } = {}
+) => {
     const onSaveConfig = props.onSaveConfig ?? jest.fn().mockResolvedValue(true);
     const onSubmit = jest.fn().mockResolvedValue(undefined);
-    const store = configureStore({ reducer: { scenarioDraft: scenarioDraftSlice.reducer } });
+    const store = configureStore({
+        reducer: { scenarioDraft: scenarioDraftSlice.reducer },
+        preloadedState: {
+            scenarioDraft: {
+                newSession: props.draft ?? null,
+                fillByConfig: {},
+                selectedConfigId: null,
+            },
+        },
+    });
     const ui: ReactElement = (
         <Provider store={store}>
             <NewSessionForm
@@ -116,7 +131,7 @@ describe("New session form: Save config", () => {
     });
 
     it.each([
-        ["", /Field required/],
+        ["", /Enter a name to save this config/],
         ["a/b", /Start with a letter or number/],
         ["TAKEN", /already exists/],
     ])("refuses the name %p and says why", async (name, message) => {
@@ -133,10 +148,12 @@ describe("New session form: Save config", () => {
         renderForm();
         await fillDetails();
         await userEvent.click(screen.getByRole("button", { name: "Save config" }));
-        expect(await screen.findByText(/Field required/)).toBeInTheDocument();
+        expect(await screen.findByText(/Enter a name to save this config/)).toBeInTheDocument();
 
         await userEvent.type(nameBox(), "x");
-        await waitFor(() => expect(screen.queryByText(/Field required/)).not.toBeInTheDocument());
+        await waitFor(() =>
+            expect(screen.queryByText(/Enter a name to save this config/)).not.toBeInTheDocument()
+        );
     });
 
     it("won't save while required details are missing", async () => {
@@ -152,7 +169,7 @@ describe("New session form: Save config", () => {
         const { onSaveConfig, onSubmit } = renderForm();
         await fillDetails();
         await userEvent.click(screen.getByRole("button", { name: "Submit" }));
-        expect(await screen.findByText(/Field required/)).toBeInTheDocument();
+        expect(await screen.findByText(/Enter a name to save this config/)).toBeInTheDocument();
         expect(onSubmit).not.toHaveBeenCalled();
 
         await userEvent.type(nameBox(), "launch-and-save");
@@ -216,5 +233,63 @@ describe("New session form: Save config", () => {
         } finally {
             mockActiveOrganisation = undefined;
         }
+    });
+});
+
+// What NP Portal's "Continue to Workbench" link pre-fills (npPortalLinkToDraft).
+const PORTAL_DRAFT = {
+    subscriberUrl: "https://shop.example.com/ondc",
+    domain: "ONDC:RET10",
+    version: "1.2.5",
+    usecaseId: "GROCERY",
+    npType: "BPP",
+    env: "PRE-PRODUCTION",
+    orgId: "",
+    config: "",
+    configName: "",
+    source: "np_portal",
+};
+
+describe("New session form pre-filled from NP Portal's link", () => {
+    it("marks the config name as optional", () => {
+        renderForm({ draft: PORTAL_DRAFT });
+        expect(nameBox()).toHaveAccessibleName(/Config name \(optional\)/);
+    });
+
+    it("saves under a generated name when the name is left empty, then launches", async () => {
+        const { onSaveConfig, onSubmit } = renderForm({ draft: PORTAL_DRAFT });
+        await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+        expect(onSaveConfig).toHaveBeenCalledWith(
+            "ONDC-RET10-BPP-shop.example.com",
+            expect.objectContaining({ subscriberUrl: "https://shop.example.com/ondc" }),
+            { quiet: true }
+        );
+    });
+
+    it("adds -2 when the generated name is already taken", async () => {
+        const { onSaveConfig } = renderForm({
+            draft: PORTAL_DRAFT,
+            existingConfigNames: ["ondc-ret10-bpp-shop.example.com"],
+        });
+        await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+        await waitFor(() => expect(onSaveConfig).toHaveBeenCalledTimes(1));
+        expect(onSaveConfig.mock.calls[0][0]).toBe("ONDC-RET10-BPP-shop.example.com-2");
+    });
+
+    it("still checks a name the user types", async () => {
+        const { onSaveConfig, onSubmit } = renderForm({ draft: PORTAL_DRAFT });
+        await userEvent.type(nameBox(), "has space");
+        await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+        expect(await screen.findByText(/Start with a letter or number/)).toBeInTheDocument();
+        expect(onSaveConfig).not.toHaveBeenCalled();
+        expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("needs a name again in a form not opened from the link", () => {
+        renderForm({ draft: { ...PORTAL_DRAFT, source: "" } });
+        expect(nameBox()).toHaveAccessibleName(/^Config name\s*\*?$/);
     });
 });
