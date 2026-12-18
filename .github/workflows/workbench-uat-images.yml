@@ -1,0 +1,73 @@
+name: Build Workbench UAT Images
+
+on:
+  push:
+    branches:
+      - workbench-uat
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: workbench-uat-images
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/workbench-uat'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - component: frontend
+            dockerfile: frontend/Dockerfile.eks
+            build_args: |
+              VITE_BACKEND_URL=https://uat-workbench.ondc.tech/backend-ui
+              VITE_BASE_URL=https://uat-workbench.ondc.tech/api-service
+              VITE_BAP_URL=https://uat-workbench.ondc.tech/buyer
+              VITE_BPP_URL=https://uat-workbench.ondc.tech/seller
+              VITE_ENVIRONMENT=uat
+          - component: backend
+            dockerfile: backend/Dockerfile
+            build_args: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set image tag
+        id: image
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          version=$(node -p 'require("./frontend/package.json").version')
+          tag="uat-${version}-${GITHUB_SHA:0:7}"
+          echo "reference=ghcr.io/ondc-official/automation-frontend/${COMPONENT}:${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ matrix.component }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.reference }}
+          build-args: ${{ matrix.build_args }}
+          cache-from: type=gha,scope=uat-${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=uat-${{ matrix.component }}
