@@ -10,6 +10,8 @@ router.get(
   getMenu
 );
 router.post("/order", getOrder)
-router.post("/placeOrder", placeOrder)
+if (process.env.DISABLE_UNRESTRICTED_REQUEST_RELAYS !== "true") {
+  router.post("/placeOrder", placeOrder);
+}
 
 export default router;

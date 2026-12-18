@@ -57,17 +57,19 @@ router.post(
 	otelTracing("body.transaction_id", "body.session_id"),
 	newFlow
 );
-router.post("/external-form", async (req, res) => {
-	try {
-		const { link, data } = req.body;
-		const exRes = await axios.post(link, data);
-		logger.info("Submission response", exRes);
-		res.status(exRes.status).send(exRes.data);
-	} catch (e) {
-		logger.error("GATE WAY ERROR", {}, e);
-		res.status(500).send("GATEWAY ERROR");
-	}
-});
+if (process.env.DISABLE_UNRESTRICTED_REQUEST_RELAYS !== "true") {
+	router.post("/external-form", async (req, res) => {
+		try {
+			const { link, data } = req.body;
+			const exRes = await axios.post(link, data);
+			logger.info("Submission response", exRes);
+			res.status(exRes.status).send(exRes.data);
+		} catch (e) {
+			logger.error("GATE WAY ERROR", {}, e);
+			res.status(500).send("GATEWAY ERROR");
+		}
+	});
+}
 router.post("/custom-flow", otelTracing( 'body.session_id'), updateFlow)
 router.post("/actions", otelTracing("body.domain", "body.version"), getActions)
 

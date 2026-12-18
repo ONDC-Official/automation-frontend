@@ -38,5 +38,7 @@ router.use("/reports", reportsRoutes);
 router.use("/guide", guideRoutes);
 router.use("/health", healthRoutes);
 router.use("/dev-guide", devGuideRoutes);
-router.use("/ai", aiProxyRoutes);
+if (process.env.DISABLE_UNRESTRICTED_REQUEST_RELAYS !== "true") {
+    router.use("/ai", aiProxyRoutes);
+}
 export default router;
