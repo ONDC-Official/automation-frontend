@@ -43,7 +43,7 @@ const SELLER: Record<string, (id: IGcrIdentity) => ICaseRequirements> = {
         sequence: [
             "GCR → you: `search` (full catalogue).",
             "You → GCR: `on_search`, the generic catalogue.",
-            "You → GCR: a second `on_search`, the catalogue for the test buyer app.",
+            "You → GCR: a second `on_search`, unsolicited (its own `message_id`, not the search's), the catalogue for the test buyer app.",
         ],
         checks: [
             ackSearch,
@@ -75,7 +75,7 @@ const SELLER: Record<string, (id: IGcrIdentity) => ICaseRequirements> = {
     S05: (id) => ({
         sequence: [
             "GCR → you: incremental subscription `search` (`catalog_inc`, `mode = start`).",
-            "You → GCR: incremental `on_search` for a modified provider with a modified or added item.",
+            "You → GCR: incremental `on_search`, unsolicited (its own `message_id`), for a modified provider with a modified or added item.",
         ],
         checks: [
             ackSearch,
@@ -87,7 +87,7 @@ const SELLER: Record<string, (id: IGcrIdentity) => ICaseRequirements> = {
         sequence: [
             "Run S1 first: its catalogue is the baseline.",
             "GCR → you: incremental subscription `search` (`catalog_inc`, `mode = start`).",
-            "You → GCR: incremental `on_search` that adds a provider.",
+            "You → GCR: incremental `on_search`, unsolicited (its own `message_id`), that adds a provider.",
         ],
         checks: [
             ackSearch,
@@ -122,7 +122,7 @@ const SELLER: Record<string, (id: IGcrIdentity) => ICaseRequirements> = {
         sequence: [
             "GCR → you: `search` (full catalogue).",
             "You → GCR: `on_search` with the full catalogue.",
-            `GCR → you: \`catalog_rejection\` relayed for a buyer app: \`context.bap_id\` = \`${id.testBuyerId}\`, signed by GCR in \`X-Gateway-Authorization\`.`,
+            `GCR → you: \`catalog_rejection\` relayed for a buyer app: \`context.bap_id\` = \`${id.testBuyerId}\`, signed by GCR in \`Authorization\` and \`X-Gateway-Authorization\` (the test buyer app has no registry entry of its own).`,
         ],
         checks: [ackSearch, ...sellerCatalogue(id), ackRejection],
     }),
