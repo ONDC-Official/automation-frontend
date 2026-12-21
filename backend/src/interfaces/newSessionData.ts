@@ -15,6 +15,67 @@ export type SessionDifficulty = {
     useCare?: boolean;
     useTunnelForFIS?: boolean;
     useGzip: boolean;
+    /** GCR compliance session: the workbench acts as the GCR. Set by /gcr/sessions only. */
+    gcrMode?: boolean;
+};
+
+export type GcrRole = "seller" | "buyer";
+
+export type GcrCase = {
+    flowId: string;
+    /** Number in the test-case sheet, e.g. "S1". */
+    caseId: string;
+    title: string;
+    description: string;
+    order: number;
+    mandatory: boolean;
+    /** "NP_PULL": the participant starts the case by calling the pull URL. */
+    trigger?: string;
+};
+
+/** The last on-demand pull request a seller app sent (S3), kept as evidence. */
+export type GcrPullRequest = {
+    receivedAt: string;
+    subscriberId?: string;
+    ukId?: string;
+    signatureValid: boolean;
+    body: unknown;
+    errors: string[];
+    /** Set when the request was accepted and started the case. */
+    flowId?: string;
+    transactionId?: string;
+};
+
+export type GcrTestingPartner = {
+    sessionId: string;
+    subscriberUrl: string;
+    npType: "BAP" | "BPP";
+};
+
+/** State of a GCR compliance session, stored under its own key (see services/gcrService.ts). */
+export type GcrSessionData = {
+    role: GcrRole;
+    /** The seller app's subscriber ID: its signature picks the session of an on-demand pull (S3). */
+    npSubscriberId?: string;
+    /** Stands for a buyer app in the buyer-specific cases (S2, S9). */
+    testBuyerId: string;
+    testBuyerUri?: string;
+    /**
+     * Where the domain's catalog_rejection carries its errors: "message.errors", or
+     * "errors" at the top. catalog_rejection is the domain's, read from its deployed spec.
+     */
+    catalogRejectionErrors?: "message.errors" | "errors";
+    /** The test cases, kept here because flowConfigs only keeps what the flow runner knows. */
+    cases: GcrCase[];
+    pull?: GcrPullRequest;
+    /** Testing session: the workbench session that plays the participant. */
+    testingPartner?: GcrTestingPartner;
+    /** Who runs the session; a report needs both. */
+    userId?: string;
+    orgId?: string;
+    /** The last evaluation (see services/gcrReportService.ts). */
+    evaluation?: unknown;
+    reports?: { reportId: string; verifyPath: string; createdAt: string }[];
 };
 
 export type Expectation = {
