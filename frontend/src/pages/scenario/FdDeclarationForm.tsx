@@ -1,4 +1,4 @@
-import { ReactNode } from "react";
+import { ReactNode, createContext, useContext } from "react";
 
 /*
  * The FD 0.1.4 capability declaration as a form: one input per field that changes which flows
@@ -146,56 +146,54 @@ const Labeled = ({ label, children }: { label: string; children: ReactNode }) =>
     </label>
 );
 
-/* ---------- the form ---------- */
+/*
+ * The inputs live outside the form component: defined inside it they would be new components on
+ * every render, so React would recreate each input and lose the focus and any text being typed.
+ */
+const DeclCtx = createContext<{ D: Decl; update: (p: string, v: unknown) => void }>({ D: {}, update: () => undefined });
 
-export const FdDeclarationForm = ({ value, onChange }: { value: Decl; onChange: (next: Decl) => void }) => {
-    const D = value;
-    const iss = D?.participant?.role === "DEPOSIT_ISSUER";
-    const P = "participant";
-    const C = `${P}.capabilities`;
+const Chips = ({ p, items, radio }: { p: string; items: Opt[]; radio?: boolean }) => {
+    const { D, update } = useContext(DeclCtx);
+    const cur = getP(D, p);
+    return (
+        <div className="flex flex-wrap gap-1.5">
+            {items.map(([v, t]) => {
+                const on = radio ? cur === v : arr(cur).includes(v);
+                return (
+                    <label key={v} className={chipCls(on, RES.has(v))}>
+                        <input
+                            type={radio ? "radio" : "checkbox"}
+                            className="accent-sky-600"
+                            checked={on}
+                            onChange={(e) =>
+                                update(
+                                    p,
+                                    radio ? v : e.target.checked ? [...arr(cur).filter((x) => x !== v), v] : arr(cur).filter((x) => x !== v)
+                                )
+                            }
+                        />
+                        {t}
+                        {RES.has(v) && <i className="text-[10px] not-italic text-amber-700">reserved</i>}
+                    </label>
+                );
+            })}
+        </div>
+    );
+};
 
-    const update = (p: string, v: unknown) => {
-        const next = clone(D);
-        setP(next, p, v);
-        onChange(next);
-    };
-
-    const Chips = ({ p, items, radio }: { p: string; items: Opt[]; radio?: boolean }) => {
-        const cur = getP(D, p);
-        return (
-            <div className="flex flex-wrap gap-1.5">
-                {items.map(([v, t]) => {
-                    const on = radio ? cur === v : arr(cur).includes(v);
-                    return (
-                        <label key={v} className={chipCls(on, RES.has(v))}>
-                            <input
-                                type={radio ? "radio" : "checkbox"}
-                                className="accent-sky-600"
-                                checked={on}
-                                onChange={(e) =>
-                                    update(
-                                        p,
-                                        radio ? v : e.target.checked ? [...arr(cur).filter((x) => x !== v), v] : arr(cur).filter((x) => x !== v)
-                                    )
-                                }
-                            />
-                            {t}
-                            {RES.has(v) && <i className="text-[10px] not-italic text-amber-700">reserved</i>}
-                        </label>
-                    );
-                })}
-            </div>
-        );
-    };
-
-    const Flag = ({ p, label }: { p: string; label: string }) => (
+const Flag = ({ p, label }: { p: string; label: string }) => {
+    const { D, update } = useContext(DeclCtx);
+    return (
         <label className={chipCls(!!getP(D, p), false)}>
             <input type="checkbox" className="accent-sky-600" checked={!!getP(D, p)} onChange={(e) => update(p, e.target.checked)} />
             {label}
         </label>
     );
+};
 
-    const Text = ({ label, p, placeholder, conv, shown, number }: { label: string; p: string; placeholder?: string; conv?: (s: string) => unknown; shown?: string; number?: boolean }) => (
+const Text = ({ label, p, placeholder, conv, shown, number }: { label: string; p: string; placeholder?: string; conv?: (s: string) => unknown; shown?: string; number?: boolean }) => {
+    const { D, update } = useContext(DeclCtx);
+    return (
         <Labeled label={label}>
             <input
                 key={`${p}=${shown ?? getP(D, p) ?? ""}`}
@@ -210,8 +208,11 @@ export const FdDeclarationForm = ({ value, onChange }: { value: Decl; onChange: 
             />
         </Labeled>
     );
+};
 
-    const Area = ({ p, shown, conv, placeholder }: { p: string; shown: string; conv: (s: string) => unknown; placeholder: string }) => (
+const Area = ({ p, shown, conv, placeholder }: { p: string; shown: string; conv: (s: string) => unknown; placeholder: string }) => {
+    const { update } = useContext(DeclCtx);
+    return (
         <textarea
             key={`${p}=${shown}`}
             rows={3}
@@ -225,183 +226,200 @@ export const FdDeclarationForm = ({ value, onChange }: { value: Decl; onChange: 
             }}
         />
     );
+};
+
+/* ---------- the form ---------- */
+
+export const FdDeclarationForm = ({ value, onChange }: { value: Decl; onChange: (next: Decl) => void }) => {
+    const D = value;
+    const iss = D?.participant?.role === "DEPOSIT_ISSUER";
+    const P = "participant";
+    const C = `${P}.capabilities`;
+
+    const update = (p: string, v: unknown) => {
+        const next = clone(D);
+        setP(next, p, v);
+        onChange(next);
+    };
 
     const schemes = arr(D?.schemes);
 
     return (
-        <div className="space-y-2">
+        <DeclCtx.Provider value={{ D, update }}>
+            <div className="space-y-2">
 
-            <Fieldset title="Action groups" field="Participant.actionGroups" why="each group adds its flows; an issuer also gets one refusal per group left out">
-                <Chips p={`${P}.actionGroups`} items={GRP} />
-            </Fieldset>
-
-            <div className="rounded-lg border border-gray-200 bg-white p-3">
-                <div className="mb-2 text-sm font-semibold">
-                    Participant capabilities <span className="text-xs font-normal text-gray-500">ParticipantCapabilities</span>
-                </div>
-                <Fieldset title="Existing-customer check" field="etbCheckSupported" why="adds the existing-customer booking">
-                    <Flag p={`${C}.etbCheckSupported`} label="Supported" />
+                <Fieldset title="Action groups" field="Participant.actionGroups" why="each group adds its flows; an issuer also gets one refusal per group left out">
+                    <Chips p={`${P}.actionGroups`} items={GRP} />
                 </Fieldset>
+
+                <div className="rounded-lg border border-gray-200 bg-white p-3">
+                    <div className="mb-2 text-sm font-semibold">
+                        Participant capabilities <span className="text-xs font-normal text-gray-500">ParticipantCapabilities</span>
+                    </div>
+                    <Fieldset title="Existing-customer check" field="etbCheckSupported" why="adds the existing-customer booking">
+                        <Flag p={`${C}.etbCheckSupported`} label="Supported" />
+                    </Fieldset>
+                    {iss ? (
+                        <>
+                            <Fieldset title="SLA commitments, one per line: obligation | window" field="slaCommitments" why="one timed check per commitment">
+                                <Area p={`${C}.slaCommitments`} shown={slaText(getP(D, `${C}.slaCommitments`))} conv={parseSla} placeholder="Grievance resolution | P30D" />
+                            </Fieldset>
+                            <Fieldset title="Field constraints, one per line: Schema.field | maxLength, minLength, pattern or enumSubset | value" field="fieldConstraints" why="one refusal flow per constraint">
+                                <Area p={`${C}.fieldConstraints`} shown={fcText(getP(D, `${C}.fieldConstraints`))} conv={parseFc} placeholder="Address.line1 | maxLength | 40" />
+                            </Fieldset>
+                        </>
+                    ) : (
+                        <>
+                            <Fieldset title="KYC methods" field="kycMethodsAccepted" why="the mock schemes offer exactly these; one booking variant each">
+                                <Chips p={`${C}.kycMethodsAccepted`} items={ACTIVE(KY)} />
+                            </Fieldset>
+                            <Fieldset title="Payment modes" field="paymentModesAccepted" why="same, for payment">
+                                <Chips p={`${C}.paymentModesAccepted`} items={PY} />
+                            </Fieldset>
+                            <Fieldset title="Servicing actions" field="servicingActionsSupported" why="one servicing flow each, if Servicing is declared">
+                                <Chips p={`${C}.servicingActionsSupported`} items={ACTIVE(SV)} />
+                            </Fieldset>
+                        </>
+                    )}
+                </div>
+
                 {iss ? (
                     <>
-                        <Fieldset title="SLA commitments, one per line: obligation | window" field="slaCommitments" why="one timed check per commitment">
-                            <Area p={`${C}.slaCommitments`} shown={slaText(getP(D, `${C}.slaCommitments`))} conv={parseSla} placeholder="Grievance resolution | P30D" />
-                        </Fieldset>
-                        <Fieldset title="Field constraints, one per line: Schema.field | maxLength, minLength, pattern or enumSubset | value" field="fieldConstraints" why="one refusal flow per constraint">
-                            <Area p={`${C}.fieldConstraints`} shown={fcText(getP(D, `${C}.fieldConstraints`))} conv={parseFc} placeholder="Address.line1 | maxLength | 40" />
-                        </Fieldset>
+                        {schemes.map((s, i) => {
+                            const b = `schemes.${i}`;
+                            const c = `${b}.capabilities`;
+                            const w = `${c}.kycWaiverRule`;
+                            const vk = getP(D, `${c}.vkycSequencing`);
+                            return (
+                                <details key={i} open={i === 0} className="rounded-lg border border-sky-300 bg-white p-3">
+                                    <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-semibold">
+                                        Scheme {s?.schemeId ?? ""}
+                                        <span className="text-xs font-normal text-gray-500">SchemeCapabilities and the terms that change flows</span>
+                                        <button
+                                            type="button"
+                                            className="ml-auto rounded-md border border-red-300 px-2 py-0.5 text-xs text-red-700 hover:bg-red-50"
+                                            onClick={(e) => {
+                                                e.preventDefault();
+                                                const next = clone(D);
+                                                next.schemes.splice(i, 1);
+                                                onChange(next);
+                                            }}
+                                        >
+                                            Remove
+                                        </button>
+                                    </summary>
+                                    <div className="mt-3 space-y-2">
+                                        <div className="flex flex-wrap gap-3">
+                                            <Text label="Scheme id" p={`${b}.schemeId`} />
+                                        </div>
+                                        <Fieldset title="Product class" field="productClass">
+                                            <Chips p={`${b}.productClass`} items={PC} radio />
+                                        </Fieldset>
+                                        <Fieldset title="Amount bounds, INR" field="amountBounds" why="adds the at-minimum and at-maximum bookings, and the below, above and not-a-multiple refusals">
+                                            <div className="flex flex-wrap gap-3">
+                                                <Text label="Minimum" p={`${b}.amountBounds.min`} number shown={getP(D, `${b}.amountBounds.min.amount`) ?? ""} conv={money} />
+                                                <Text label="Maximum" p={`${b}.amountBounds.max`} number shown={getP(D, `${b}.amountBounds.max.amount`) ?? ""} conv={money} />
+                                                <Text label="Multiples of" p={`${b}.amountBounds.multiples`} number shown={getP(D, `${b}.amountBounds.multiples.amount`) ?? ""} conv={money} />
+                                            </div>
+                                        </Fieldset>
+                                        <Fieldset title="Tenure options" field="tenureOptions" why="comma separated, e.g. 12 MONTH, 400 DAY; adds the tenure-not-offered refusal">
+                                            <Text label="Tenures" p={`${b}.tenureOptions`} shown={tenuresText(getP(D, `${b}.tenureOptions`))} conv={(x) => (parseTenures(x).length ? parseTenures(x) : undefined)} placeholder="12 MONTH, 24 MONTH" />
+                                        </Fieldset>
+                                        <Fieldset title="KYC methods accepted" field="kycMethodsAccepted" why="a booking variant per method; a refusal for a method another scheme accepts">
+                                            <Chips p={`${c}.kycMethodsAccepted`} items={ACTIVE(KY)} />
+                                        </Fieldset>
+                                        <Fieldset title="Payment modes accepted" field="paymentModesAccepted" why="a variant per mode; a refusal for a mode another scheme accepts">
+                                            <Chips p={`${c}.paymentModesAccepted`} items={PY} />
+                                        </Fieldset>
+                                        <Fieldset title="Entity classes accepted" field="entityClassesAccepted" why="a reserved class sent on purpose gets refused">
+                                            <Chips p={`${c}.entityClassesAccepted`} items={EC} />
+                                        </Fieldset>
+                                        <Fieldset title="Video KYC timing" field="vkycSequencing, vkycWindow" why="where the video KYC block goes; AFTER_FUNDING adds the window-lapse refund (window at most 2 business days)">
+                                            <Chips p={`${c}.vkycSequencing`} items={VK} radio />
+                                            {vk && vk !== "NOT_REQUIRED" && (
+                                                <div className="mt-2">
+                                                    <Text label="Video KYC window" p={`${c}.vkycWindow`} placeholder="P2BD" />
+                                                </div>
+                                            )}
+                                        </Fieldset>
+                                        <Fieldset title="Video KYC waiver" field="kycWaiverRule" why='adds the waived booking, plus one "video KYC still required" booking per condition'>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                <Flag p={`${w}.waiverAvailable`} label="Waiver available" />
+                                                <Flag p={`${w}.firstDepositExcluded`} label="Not on a first deposit" />
+                                                <Flag p={`${w}.existingRelationshipRequired`} label="Existing customers only" />
+                                            </div>
+                                            <div className="mt-2 flex flex-wrap gap-3">
+                                                <Text label="Waived up to amount, INR" p={`${w}.maxAmount`} number shown={getP(D, `${w}.maxAmount.amount`) ?? ""} conv={money} />
+                                                <Text label="Waived up to tenure, days" p={`${w}.maxTenure`} number shown={String(getP(D, `${w}.maxTenure.duration`) ?? "")} conv={days} />
+                                            </div>
+                                        </Fieldset>
+                                        <Fieldset title="Maturity options" field="maturityOptionsSupported" why="a variant per option; an auto-renew option adds the renewal flow">
+                                            <Chips p={`${b}.maturityOptionsSupported`} items={MO} />
+                                        </Fieldset>
+                                        <Fieldset title="Payout frequencies" field="payoutFrequencies" why="one quote-arithmetic check each">
+                                            <Chips p={`${b}.payoutFrequencies`} items={PF} />
+                                        </Fieldset>
+                                        <Fieldset title="Nomination" field="nomination" why="over the limit, a mode not offered, and an auth method not accepted each get a refusal">
+                                            <div className="flex flex-wrap gap-3">
+                                                <Text label="Max nominees" p={`${c}.nomination.maxNominees`} number shown={String(getP(D, `${c}.nomination.maxNominees`) ?? "")} conv={(x) => (x.trim() === "" ? undefined : Number(x))} />
+                                            </div>
+                                            <div className="mt-2">
+                                                <Chips p={`${c}.nomination.modesSupported`} items={NM} />
+                                            </div>
+                                            <div className="mt-2">
+                                                <Chips p={`${c}.nomination.authenticationMethodsAccepted`} items={NA} />
+                                            </div>
+                                        </Fieldset>
+                                        <Fieldset title="Flags" why="same-day cancellation picks cancel or refused cancel">
+                                            <div className="flex flex-wrap gap-1.5">
+                                                <Flag p={`${c}.etbCheckSupported`} label="Existing-customer check" />
+                                                <Flag p={`${c}.autoRenewalSupported`} label="Auto-renewal" />
+                                                <Flag p={`${c}.sameDayCancellationAfterBooking.allowed`} label="Same-day cancellation" />
+                                                <Flag p={`${c}.loanAgainstDepositSupported`} label="Loan against deposit (reserved)" />
+                                            </div>
+                                        </Fieldset>
+                                        <Fieldset title="Servicing actions supported" field="servicingActionsSupported" why="one flow each; one refusal for an active type left out">
+                                            <Chips p={`${c}.servicingActionsSupported`} items={ACTIVE(SV)} />
+                                        </Fieldset>
+                                        <Fieldset title="Premature withdrawal" field="prematureWithdrawal" why="a minimum holding period adds the inside-holding-period refusal">
+                                            <div className="flex flex-wrap items-end gap-3">
+                                                <Flag p={`${b}.prematureWithdrawal.allowed`} label="Allowed" />
+                                                <Text label="Minimum holding, days" p={`${b}.prematureWithdrawal.minimumHoldingPeriod`} number shown={String(getP(D, `${b}.prematureWithdrawal.minimumHoldingPeriod.duration`) ?? "")} conv={days} />
+                                            </div>
+                                        </Fieldset>
+                                        <Fieldset title="Validity" field="effectiveFrom, effectiveTo, specialOffer" why="a future effectiveFrom adds the not-yet-effective check; effectiveTo the expiry check; a special offer the offer-window check">
+                                            <div className="flex flex-wrap gap-3">
+                                                <Text label="Effective from" p={`${b}.effectiveFrom`} placeholder={nowTs()} />
+                                                <Text label="Effective to (optional)" p={`${b}.effectiveTo`} placeholder="2027-12-31T23:59:59+05:30" />
+                                                <Text label="Special offer from" p={`${b}.specialOffer.validFrom`} placeholder="2026-12-01T00:00:00+05:30" />
+                                                <Text label="Special offer to" p={`${b}.specialOffer.validTo`} placeholder="2027-01-15T23:59:59+05:30" />
+                                            </div>
+                                        </Fieldset>
+                                    </div>
+                                </details>
+                            );
+                        })}
+                        <button
+                            type="button"
+                            className="w-full rounded-md border border-sky-600 py-2 text-sm font-semibold text-sky-700 hover:bg-sky-50"
+                            onClick={() => {
+                                const next = clone(D);
+                                next.schemes = [...arr(next.schemes), newScheme(arr(next.schemes).length + 1)];
+                                onChange(next);
+                            }}
+                        >
+                            + Add a scheme
+                        </button>
                     </>
                 ) : (
-                    <>
-                        <Fieldset title="KYC methods" field="kycMethodsAccepted" why="the mock schemes offer exactly these; one booking variant each">
-                            <Chips p={`${C}.kycMethodsAccepted`} items={ACTIVE(KY)} />
-                        </Fieldset>
-                        <Fieldset title="Payment modes" field="paymentModesAccepted" why="same, for payment">
-                            <Chips p={`${C}.paymentModesAccepted`} items={PY} />
-                        </Fieldset>
-                        <Fieldset title="Servicing actions" field="servicingActionsSupported" why="one servicing flow each, if Servicing is declared">
-                            <Chips p={`${C}.servicingActionsSupported`} items={ACTIVE(SV)} />
-                        </Fieldset>
-                    </>
+                    <p className="text-xs text-gray-500">
+                        An investor app has no schemes. The mock issuer publishes generated schemes that cover every video KYC timing, nomination on and off, and auto-renewal on and off.
+                    </p>
                 )}
-            </div>
-
-            {iss ? (
-                <>
-                    {schemes.map((s, i) => {
-                        const b = `schemes.${i}`;
-                        const c = `${b}.capabilities`;
-                        const w = `${c}.kycWaiverRule`;
-                        const vk = getP(D, `${c}.vkycSequencing`);
-                        return (
-                            <details key={i} open={i === 0} className="rounded-lg border border-sky-300 bg-white p-3">
-                                <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-semibold">
-                                    Scheme {s?.schemeId ?? ""}
-                                    <span className="text-xs font-normal text-gray-500">SchemeCapabilities and the terms that change flows</span>
-                                    <button
-                                        type="button"
-                                        className="ml-auto rounded-md border border-red-300 px-2 py-0.5 text-xs text-red-700 hover:bg-red-50"
-                                        onClick={(e) => {
-                                            e.preventDefault();
-                                            const next = clone(D);
-                                            next.schemes.splice(i, 1);
-                                            onChange(next);
-                                        }}
-                                    >
-                                        Remove
-                                    </button>
-                                </summary>
-                                <div className="mt-3 space-y-2">
-                                    <div className="flex flex-wrap gap-3">
-                                        <Text label="Scheme id" p={`${b}.schemeId`} />
-                                    </div>
-                                    <Fieldset title="Product class" field="productClass">
-                                        <Chips p={`${b}.productClass`} items={PC} radio />
-                                    </Fieldset>
-                                    <Fieldset title="Amount bounds, INR" field="amountBounds" why="adds the at-minimum and at-maximum bookings, and the below, above and not-a-multiple refusals">
-                                        <div className="flex flex-wrap gap-3">
-                                            <Text label="Minimum" p={`${b}.amountBounds.min`} number shown={getP(D, `${b}.amountBounds.min.amount`) ?? ""} conv={money} />
-                                            <Text label="Maximum" p={`${b}.amountBounds.max`} number shown={getP(D, `${b}.amountBounds.max.amount`) ?? ""} conv={money} />
-                                            <Text label="Multiples of" p={`${b}.amountBounds.multiples`} number shown={getP(D, `${b}.amountBounds.multiples.amount`) ?? ""} conv={money} />
-                                        </div>
-                                    </Fieldset>
-                                    <Fieldset title="Tenure options" field="tenureOptions" why="comma separated, e.g. 12 MONTH, 400 DAY; adds the tenure-not-offered refusal">
-                                        <Text label="Tenures" p={`${b}.tenureOptions`} shown={tenuresText(getP(D, `${b}.tenureOptions`))} conv={(x) => (parseTenures(x).length ? parseTenures(x) : undefined)} placeholder="12 MONTH, 24 MONTH" />
-                                    </Fieldset>
-                                    <Fieldset title="KYC methods accepted" field="kycMethodsAccepted" why="a booking variant per method; a refusal for a method another scheme accepts">
-                                        <Chips p={`${c}.kycMethodsAccepted`} items={ACTIVE(KY)} />
-                                    </Fieldset>
-                                    <Fieldset title="Payment modes accepted" field="paymentModesAccepted" why="a variant per mode; a refusal for a mode another scheme accepts">
-                                        <Chips p={`${c}.paymentModesAccepted`} items={PY} />
-                                    </Fieldset>
-                                    <Fieldset title="Entity classes accepted" field="entityClassesAccepted" why="a reserved class sent on purpose gets refused">
-                                        <Chips p={`${c}.entityClassesAccepted`} items={EC} />
-                                    </Fieldset>
-                                    <Fieldset title="Video KYC timing" field="vkycSequencing, vkycWindow" why="where the video KYC block goes; AFTER_FUNDING adds the window-lapse refund (window at most 2 business days)">
-                                        <Chips p={`${c}.vkycSequencing`} items={VK} radio />
-                                        {vk && vk !== "NOT_REQUIRED" && (
-                                            <div className="mt-2">
-                                                <Text label="Video KYC window" p={`${c}.vkycWindow`} placeholder="P2BD" />
-                                            </div>
-                                        )}
-                                    </Fieldset>
-                                    <Fieldset title="Video KYC waiver" field="kycWaiverRule" why='adds the waived booking, plus one "video KYC still required" booking per condition'>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            <Flag p={`${w}.waiverAvailable`} label="Waiver available" />
-                                            <Flag p={`${w}.firstDepositExcluded`} label="Not on a first deposit" />
-                                            <Flag p={`${w}.existingRelationshipRequired`} label="Existing customers only" />
-                                        </div>
-                                        <div className="mt-2 flex flex-wrap gap-3">
-                                            <Text label="Waived up to amount, INR" p={`${w}.maxAmount`} number shown={getP(D, `${w}.maxAmount.amount`) ?? ""} conv={money} />
-                                            <Text label="Waived up to tenure, days" p={`${w}.maxTenure`} number shown={String(getP(D, `${w}.maxTenure.duration`) ?? "")} conv={days} />
-                                        </div>
-                                    </Fieldset>
-                                    <Fieldset title="Maturity options" field="maturityOptionsSupported" why="a variant per option; an auto-renew option adds the renewal flow">
-                                        <Chips p={`${b}.maturityOptionsSupported`} items={MO} />
-                                    </Fieldset>
-                                    <Fieldset title="Payout frequencies" field="payoutFrequencies" why="one quote-arithmetic check each">
-                                        <Chips p={`${b}.payoutFrequencies`} items={PF} />
-                                    </Fieldset>
-                                    <Fieldset title="Nomination" field="nomination" why="over the limit, a mode not offered, and an auth method not accepted each get a refusal">
-                                        <div className="flex flex-wrap gap-3">
-                                            <Text label="Max nominees" p={`${c}.nomination.maxNominees`} number shown={String(getP(D, `${c}.nomination.maxNominees`) ?? "")} conv={(x) => (x.trim() === "" ? undefined : Number(x))} />
-                                        </div>
-                                        <div className="mt-2">
-                                            <Chips p={`${c}.nomination.modesSupported`} items={NM} />
-                                        </div>
-                                        <div className="mt-2">
-                                            <Chips p={`${c}.nomination.authenticationMethodsAccepted`} items={NA} />
-                                        </div>
-                                    </Fieldset>
-                                    <Fieldset title="Flags" why="same-day cancellation picks cancel or refused cancel">
-                                        <div className="flex flex-wrap gap-1.5">
-                                            <Flag p={`${c}.etbCheckSupported`} label="Existing-customer check" />
-                                            <Flag p={`${c}.autoRenewalSupported`} label="Auto-renewal" />
-                                            <Flag p={`${c}.sameDayCancellationAfterBooking.allowed`} label="Same-day cancellation" />
-                                            <Flag p={`${c}.loanAgainstDepositSupported`} label="Loan against deposit (reserved)" />
-                                        </div>
-                                    </Fieldset>
-                                    <Fieldset title="Servicing actions supported" field="servicingActionsSupported" why="one flow each; one refusal for an active type left out">
-                                        <Chips p={`${c}.servicingActionsSupported`} items={ACTIVE(SV)} />
-                                    </Fieldset>
-                                    <Fieldset title="Premature withdrawal" field="prematureWithdrawal" why="a minimum holding period adds the inside-holding-period refusal">
-                                        <div className="flex flex-wrap items-end gap-3">
-                                            <Flag p={`${b}.prematureWithdrawal.allowed`} label="Allowed" />
-                                            <Text label="Minimum holding, days" p={`${b}.prematureWithdrawal.minimumHoldingPeriod`} number shown={String(getP(D, `${b}.prematureWithdrawal.minimumHoldingPeriod.duration`) ?? "")} conv={days} />
-                                        </div>
-                                    </Fieldset>
-                                    <Fieldset title="Validity" field="effectiveFrom, effectiveTo, specialOffer" why="a future effectiveFrom adds the not-yet-effective check; effectiveTo the expiry check; a special offer the offer-window check">
-                                        <div className="flex flex-wrap gap-3">
-                                            <Text label="Effective from" p={`${b}.effectiveFrom`} placeholder={nowTs()} />
-                                            <Text label="Effective to (optional)" p={`${b}.effectiveTo`} placeholder="2027-12-31T23:59:59+05:30" />
-                                            <Text label="Special offer from" p={`${b}.specialOffer.validFrom`} placeholder="2026-12-01T00:00:00+05:30" />
-                                            <Text label="Special offer to" p={`${b}.specialOffer.validTo`} placeholder="2027-01-15T23:59:59+05:30" />
-                                        </div>
-                                    </Fieldset>
-                                </div>
-                            </details>
-                        );
-                    })}
-                    <button
-                        type="button"
-                        className="w-full rounded-md border border-sky-600 py-2 text-sm font-semibold text-sky-700 hover:bg-sky-50"
-                        onClick={() => {
-                            const next = clone(D);
-                            next.schemes = [...arr(next.schemes), newScheme(arr(next.schemes).length + 1)];
-                            onChange(next);
-                        }}
-                    >
-                        + Add a scheme
-                    </button>
-                </>
-            ) : (
                 <p className="text-xs text-gray-500">
-                    An investor app has no schemes. The mock issuer publishes generated schemes that cover every video KYC timing, nomination on and off, and auto-renewal on and off.
+                    Fields that don't change the set of flows (names, licence, rates, compounding, penalty terms, insurance) aren't asked here.
                 </p>
-            )}
-            <p className="text-xs text-gray-500">
-                Fields that don't change the set of flows (names, licence, rates, compounding, penalty terms, insurance) aren't asked here.
-            </p>
-        </div>
+            </div>
+        </DeclCtx.Provider>
     );
 };
