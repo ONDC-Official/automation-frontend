@@ -185,7 +185,9 @@ export const createGcrReport = async (sessionId: string, loggerMeta: any) => {
 		evaluation,
 		reports: [...(gcr.reports ?? []), { reportId, verifyPath, createdAt }],
 	}));
+	// automation-db requires npType on every upsert, an update included
 	upsertSessionInDb(sessionId, {
+		npType: session.npType,
 		compliance: { verdict: evaluation.verdict, reportId, evaluatedAt: evaluation.evaluatedAt },
 	}).catch((e) => logger.error("DB compliance update failed", loggerMeta, e));
 

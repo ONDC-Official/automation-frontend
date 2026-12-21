@@ -220,6 +220,7 @@ describe("createGcrReport", () => {
 			},
 		});
 		expect(upsertSessionInDb).toHaveBeenCalledWith(sessionId, {
+			npType: "BPP",
 			compliance: expect.objectContaining({ verdict: "COMPLIANT", reportId }),
 		});
 		expect((await getGcrSession(sessionId)).reports).toEqual([
