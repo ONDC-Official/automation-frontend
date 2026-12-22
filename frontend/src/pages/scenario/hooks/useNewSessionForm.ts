@@ -18,6 +18,13 @@ import {
     clearNewSessionDraft,
     type ScenarioFormDraft,
 } from "@store/slices/scenarioDraftSlice";
+import {
+    FD_DOMAIN,
+    fdNpType,
+    fdRoleLabel,
+    parseDeclaration,
+} from "@pages/scenario/FdDeclarationFields";
+import { withFdSubscriberId } from "@utils/fd-role";
 
 export function useNewSessionForm({
     domains,
@@ -142,6 +149,10 @@ export function useNewSessionForm({
     const handleDomainChange = (domain: string) => {
         setValue("version", "");
         setValue("usecaseId", "");
+        // FLOWGEN: FD and Beckn name the app types differently (Investor App / Deposit Issuer vs
+        // BAP / BPP): keep the role picked, under the new domain's name for it.
+        const role = watch("npType");
+        if (role) setValue("npType", domain === FD_DOMAIN ? fdRoleLabel(role) : fdNpType(role));
         trackSchemaValidationForm("Added domain", domain);
     };
 
@@ -223,7 +234,27 @@ export function useNewSessionForm({
             });
             return;
         }
-        await onSubmit(data);
+        // FLOWGEN: FD submit. The declaration typed or loaded as JSON text is parsed, its
+        // participant.subscriberId filled from the subscriber URL's host when absent, and the role
+        // label mapped back to BAP/BPP. The PR's submit (below) now drops the FD-only form fields.
+        if (data.domain === FD_DOMAIN) {
+            const { fdDeclarationText, config: _config, ...rest } = data;
+            const fdDeclaration = withFdSubscriberId(
+                parseDeclaration(fdDeclarationText).value as
+                    | { participant?: { subscriberId?: string } }
+                    | undefined,
+                rest.subscriberUrl
+            );
+            await onSubmit({
+                ...rest,
+                npType: fdNpType(rest.npType),
+                subscriberId: fdDeclaration?.participant?.subscriberId?.trim(),
+                fdDeclaration,
+            });
+            return;
+        }
+        const { fdDeclarationText: _t, subscriberId: _s, ...rest } = data;
+        await onSubmit(rest);
     };
 
     const selectedSavedConfig = selectedSavedConfigKey
@@ -295,6 +326,7 @@ export function useNewSessionForm({
             isSavingConfig,
             onSaveConfig: handleSaveConfig,
             onConfigNameChange: () => clearErrors("configName"),
+            setValue,
             versionOptions,
             usecaseOptions,
             // configOptions,

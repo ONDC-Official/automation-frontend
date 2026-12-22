@@ -10,6 +10,7 @@ import {
 	requestForFlowPermissionService,
 	updateSessionService,
 	setMockSession,
+	SessionRequestError,
 } from "../services/sessionService";
 import {
 	OrganisationNotAllowedError,
@@ -58,6 +59,13 @@ export const createSession = async (req: Request, res: Response) => {
 	} catch (error: any) {
 		if (error instanceof OrganisationNotAllowedError) {
 			res.status(403).send({ message: error.message });
+			return;
+		}
+		// FLOWGEN: an FD session refused on purpose (no declaration, declaration errors, testing mode
+		// misconfigured) keeps its status and findings instead of becoming a generic 500.
+		if (error instanceof SessionRequestError) {
+			logger.info("Session refused", getLoggerMeta(req), error.body);
+			res.status(error.status).send(error.body);
 			return;
 		}
 		logger.error("Error creating session", getLoggerMeta(req), error);

@@ -60,6 +60,7 @@ import { ConfigDetailPanel } from "@pages/scenario/ConfigDetailPanel";
 import { Button } from "@components/Shadcn/Button";
 import { ROUTES } from "@constants/routes";
 import { cn } from "@/lib/utils";
+import { FD_DOMAIN, fdTestingDeclaration, findingsOf } from "@pages/scenario/FdDeclarationFields";
 
 const Scenario = () => {
     const {
@@ -159,6 +160,9 @@ const Scenario = () => {
                 },
             }).unwrap();
             const sessionID = response.sessionId;
+            // FD testing mode: the backend names the session's participant (the workbench's own endpoint).
+            const echoedUrl = (response as { subscriberUrl?: string }).subscriberUrl;
+            if (echoedUrl) data = { ...data, subscriberUrl: echoedUrl };
             dispatch(setScenarioSession(response.sessionId));
             const currentUrl = window.location.origin;
             const newTabUrl = `${currentUrl}/flow-testing?sessionId=${sessionID}&subscriberUrl=${encodeURIComponent(data.subscriberUrl)}&role=${data.npType}`;
@@ -173,6 +177,26 @@ const Scenario = () => {
                 window.location.href = newTabUrl;
             }
         } catch (e) {
+            // FLOWGEN: a refused FD session (ui-backend SessionRequestError) shows its first findings.
+            // RTK Query puts the response body on `data` (axios put it on `response.data`).
+            const body = (e as { data?: unknown })?.data as { message?: string } | undefined;
+            const findings = findingsOf(body);
+            if (data.domain === FD_DOMAIN && body?.message) {
+                const errs = (findings ?? []).filter((f) => f.level === "error");
+                toast.error(
+                    `${body.message}${
+                        errs.length
+                            ? `: ${errs
+                                  .slice(0, 3)
+                                  .map((f) => `${f.scope}: ${f.message}`)
+                                  .join(
+                                      "; "
+                                  )}${errs.length > 3 ? ` (+${errs.length - 3} more)` : ""}`
+                            : ""
+                    }`
+                );
+                return;
+            }
             toast.error("Error while creating session");
             console.error("error while sending response", e);
         }
@@ -181,6 +205,25 @@ const Scenario = () => {
     const onSubmit = async (data: IScenarioFormData) => {
         try {
             if (isTestingSubscriberUrl(data.subscriberUrl)) {
+                // FLOWGEN: FD testing mode (https://testing). The Beckn path below is unchanged.
+                if (data.domain === FD_DOMAIN) {
+                    // FD: both sessions get the same flows, generated from an investor app's
+                    // declaration (the form's, else the investor sample); the backend points each
+                    // session at the workbench's own investor-app or issuer endpoint.
+                    const { declaration } = await fdTestingDeclaration(data.fdDeclaration);
+                    for (const npType of ["BPP", "BAP"]) {
+                        await createAndOpenSession({
+                            ...data,
+                            npType,
+                            fdTesting: true,
+                            fdDeclaration: declaration,
+                        });
+                    }
+                    toast.info(
+                        "FD testing: start a flow in the Investor App (BAP) tab first, then the same flow in the Deposit Issuer (BPP) tab."
+                    );
+                    return;
+                }
                 for (const side of testingPairSessions(data.domain, data.version)) {
                     await createAndOpenSession({ ...data, ...side });
                 }

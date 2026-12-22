@@ -8,12 +8,21 @@ import { SessionFormActions } from "@pages/scenario/SessionFormActions";
 import { IManualSessionFormProps } from "@pages/scenario/types";
 import { sortedDomainOptions } from "@pages/scenario/constants";
 import { FIELD_TOOLTIPS } from "@pages/scenario/fieldTooltips";
+// FLOWGEN: for the FD domain this form shows role names in the role list and adds the
+// declaration block (FdDeclarationFields) below the other fields; other domains are unchanged.
+import {
+    FD_DOMAIN,
+    FD_ROLE_OPTIONS,
+    FdDeclarationFields,
+} from "@pages/scenario/FdDeclarationFields";
 
 export const ManualSessionForm = ({
     domains,
     hasSavedPrefs,
     isSubmitting,
     control,
+    register,
+    errors,
     handleSubmit,
     watch,
     canSaveConfig,
@@ -21,6 +30,7 @@ export const ManualSessionForm = ({
     isSavingConfig,
     onSaveConfig,
     onConfigNameChange,
+    setValue,
     versionOptions,
     usecaseOptions,
     // configOptions,
@@ -126,16 +136,28 @@ export const ManualSessionForm = ({
                         name="npType"
                         label="Your role"
                         floatingLabel
-                        options={[
-                            { label: "Buyer App (BAP)", value: "BAP" },
-                            { label: "Seller App (BPP)", value: "BPP" },
-                        ]}
+                        options={
+                            watchedDomain === FD_DOMAIN
+                                ? FD_ROLE_OPTIONS
+                                : [
+                                      { label: "Buyer App (BAP)", value: "BAP" },
+                                      { label: "Seller App (BPP)", value: "BPP" },
+                                  ]
+                        }
                         placeholder="Select your role"
                         required
                         tooltip={FIELD_TOOLTIPS.role}
                         onValueChange={(value) => trackSchemaValidationForm("Added np type", value)}
                     />
                     {/* No Environment field: sessions use the default, PRE-PRODUCTION (its only option). */}
+                    {watchedDomain === FD_DOMAIN && (
+                        <FdDeclarationFields
+                            register={register}
+                            setValue={setValue}
+                            watch={watch}
+                            errors={errors}
+                        />
+                    )}
                 </>
                 {/* )} */}
             </FieldGroup>
