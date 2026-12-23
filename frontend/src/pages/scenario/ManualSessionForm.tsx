@@ -8,13 +8,7 @@ import { SessionFormActions } from "@pages/scenario/SessionFormActions";
 import { IManualSessionFormProps } from "@pages/scenario/types";
 import { sortedDomainOptions } from "@pages/scenario/constants";
 import { FIELD_TOOLTIPS } from "@pages/scenario/fieldTooltips";
-// FLOWGEN: for the FD domain this form shows role names in the role list and adds the
-// declaration block (FdDeclarationFields) below the other fields; other domains are unchanged.
-import {
-    FD_DOMAIN,
-    FD_ROLE_OPTIONS,
-    FdDeclarationFields,
-} from "@pages/scenario/FdDeclarationFields";
+import { domainPanel } from "@pages/scenario/domainPanels";
 
 export const ManualSessionForm = ({
     domains,
@@ -42,6 +36,8 @@ export const ManualSessionForm = ({
     onCancel,
 }: IManualSessionFormProps) => {
     const watchedDomain = watch("domain");
+    // A domain with a panel (domainPanels.ts) names its roles and adds fields below the role.
+    const panel = domainPanel(watchedDomain);
     const watchedVersion = watch("version");
 
     return (
@@ -137,12 +133,10 @@ export const ManualSessionForm = ({
                         label="Your role"
                         floatingLabel
                         options={
-                            watchedDomain === FD_DOMAIN
-                                ? FD_ROLE_OPTIONS
-                                : [
-                                      { label: "Buyer App (BAP)", value: "BAP" },
-                                      { label: "Seller App (BPP)", value: "BPP" },
-                                  ]
+                            panel?.roleOptions ?? [
+                                { label: "Buyer App (BAP)", value: "BAP" },
+                                { label: "Seller App (BPP)", value: "BPP" },
+                            ]
                         }
                         placeholder="Select your role"
                         required
@@ -150,8 +144,8 @@ export const ManualSessionForm = ({
                         onValueChange={(value) => trackSchemaValidationForm("Added np type", value)}
                     />
                     {/* No Environment field: sessions use the default, PRE-PRODUCTION (its only option). */}
-                    {watchedDomain === FD_DOMAIN && (
-                        <FdDeclarationFields
+                    {panel && (
+                        <panel.Fields
                             register={register}
                             setValue={setValue}
                             watch={watch}

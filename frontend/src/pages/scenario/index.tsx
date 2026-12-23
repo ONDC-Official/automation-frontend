@@ -60,7 +60,7 @@ import { ConfigDetailPanel } from "@pages/scenario/ConfigDetailPanel";
 import { Button } from "@components/Shadcn/Button";
 import { ROUTES } from "@constants/routes";
 import { cn } from "@/lib/utils";
-import { FD_DOMAIN, fdTestingDeclaration, findingsOf } from "@pages/scenario/FdDeclarationFields";
+import { domainPanel } from "@pages/scenario/domainPanels";
 
 const Scenario = () => {
     const {
@@ -177,24 +177,11 @@ const Scenario = () => {
                 window.location.href = newTabUrl;
             }
         } catch (e) {
-            // FLOWGEN: a refused FD session (ui-backend SessionRequestError) shows its first findings.
+            // A domain with a panel explains its refusals (domainPanels.ts).
             // RTK Query puts the response body on `data` (axios put it on `response.data`).
-            const body = (e as { data?: unknown })?.data as { message?: string } | undefined;
-            const findings = findingsOf(body);
-            if (data.domain === FD_DOMAIN && body?.message) {
-                const errs = (findings ?? []).filter((f) => f.level === "error");
-                toast.error(
-                    `${body.message}${
-                        errs.length
-                            ? `: ${errs
-                                  .slice(0, 3)
-                                  .map((f) => `${f.scope}: ${f.message}`)
-                                  .join(
-                                      "; "
-                                  )}${errs.length > 3 ? ` (+${errs.length - 3} more)` : ""}`
-                            : ""
-                    }`
-                );
+            const refusal = domainPanel(data.domain)?.refusal((e as { data?: unknown })?.data);
+            if (refusal) {
+                toast.error(refusal);
                 return;
             }
             toast.error("Error while creating session");
@@ -205,23 +192,12 @@ const Scenario = () => {
     const onSubmit = async (data: IScenarioFormData) => {
         try {
             if (isTestingSubscriberUrl(data.subscriberUrl)) {
-                // FLOWGEN: FD testing mode (https://testing). The Beckn path below is unchanged.
-                if (data.domain === FD_DOMAIN) {
-                    // FD: both sessions get the same flows, generated from an investor app's
-                    // declaration (the form's, else the investor sample); the backend points each
-                    // session at the workbench's own investor-app or issuer endpoint.
-                    const { declaration } = await fdTestingDeclaration(data.fdDeclaration);
-                    for (const npType of ["BPP", "BAP"]) {
-                        await createAndOpenSession({
-                            ...data,
-                            npType,
-                            fdTesting: true,
-                            fdDeclaration: declaration,
-                        });
-                    }
-                    toast.info(
-                        "FD testing: start a flow in the Investor App (BAP) tab first, then the same flow in the Deposit Issuer (BPP) tab."
-                    );
+                // A domain with a panel picks its own testing sessions (domainPanels.ts).
+                const panel = domainPanel(data.domain);
+                if (panel) {
+                    const { sessions, note } = await panel.testingSessions(data);
+                    for (const session of sessions) await createAndOpenSession(session);
+                    toast.info(note);
                     return;
                 }
                 for (const side of testingPairSessions(data.domain, data.version)) {
