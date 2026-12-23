@@ -28,6 +28,7 @@ const apiKeyStore : string[] = [
     process.env.CONFIG_SERVICE as string,
     process.env.REPORTING_SERVICE as string,
     process.env.MOCK_SERVICE as string,
+    ...(process.env.MOCK_SERVICE_FD ? [process.env.MOCK_SERVICE_FD] : []), // FD's own playground, when set
 ]
 
 const apiServiceKey = process.env.API_SERVICE_KEY as string;

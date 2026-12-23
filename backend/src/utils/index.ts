@@ -1,11 +1,19 @@
-import { getSessionService } from "../services/sessionService";
+import { FD_DOMAIN, getSessionService } from "../services/sessionService";
 import { getUser, createUser } from "../services/dbService";
 import logger from "@ondc/automation-logger";
+
+/**
+ * The playground that serves a domain: MOCK_SERVICE_FD for FD sessions when it is set (FD's own
+ * playground), MOCK_SERVICE otherwise. Unset, every domain uses MOCK_SERVICE as before.
+ */
+export const mockServiceFor = (domain?: string): string =>
+	(domain?.trim() === FD_DOMAIN && process.env.MOCK_SERVICE_FD) ||
+	(process.env.MOCK_SERVICE as string);
 
 export const buildMockBaseURL = async (url: string, sessionId: string) => {
 	const sessionData = await getSessionService(sessionId);
 
-	let mockUrl = process.env.MOCK_SERVICE as string;
+	const mockUrl = mockServiceFor(sessionData.domain);
 	const usecase = sessionData.usecaseId;
 	if (usecase === "PLAYGROUND-FLOW") {
 		return `${mockUrl}/playground/${url}`;

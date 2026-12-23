@@ -10,7 +10,7 @@ import getPredefinedFlowConfig, {
 } from "../config/unittestConfig";
 import logger from "@ondc/automation-logger";
 import { saveLog } from "../utils/console";
-import { buildMockBaseURL } from "../utils";
+import { buildMockBaseURL, mockServiceFor } from "../utils";
 import { getLoggerMeta } from "../utils/logger-meta-utilts";
 import { loadPortalConfig } from "../config/portalConfig";
 import { fetchFlows, fetchSession, fetchSessions } from "../services/portalDbService";
@@ -493,9 +493,7 @@ export const getActions = async (req: Request, res: Response) => {
 		const { domain, version } = req.body;
 
 		const response = await axios.get(
-			`${
-				process.env.MOCK_SERVICE as string
-			}/${domain}/${version}/config/mock-actions`,
+			`${mockServiceFor(domain)}/${domain}/${version}/config/mock-actions`,
 		);
 
 		res.send(response.data);
