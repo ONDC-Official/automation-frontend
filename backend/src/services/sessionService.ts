@@ -1,5 +1,6 @@
 import { RedisService } from "@ondc/ondc-automation-cache-lib";
 import { SessionCache, SubscriberCache } from "../interfaces/newSessionData";
+import { fdSessionParts, isFdSession } from "./fd/fdSession";
 import { saveLog } from "../utils/console";
 import axios from "../utils/axios";
 import logger from "@ondc/automation-logger";
@@ -48,6 +49,8 @@ export const createSessionService = async (
   data: SessionCache,
   loggerMeta: any,
 ) => {
+  // FD (ONDC:FIS14:FD) generates its flows per session from a declaration: services/fd/fdSession.ts.
+  const fd = isFdSession(data) ? await fdSessionParts(sessionId, data, loggerMeta) : undefined;
   const { npType, domain, version, subscriberUrl, env, usecaseId } = data;
 
   logger.info(
@@ -55,17 +58,20 @@ export const createSessionService = async (
     loggerMeta,
   );
 
-  const flowResponse = await axios.get(
-    `${process.env.CONFIG_SERVICE as string}/ui/flow`,
-    {
-      params: {
-        domain: domain,
-        version: version,
-        usecase: usecaseId,
+  let flows = fd?.flows;
+  if (!flows) {
+    const flowResponse = await axios.get(
+      `${process.env.CONFIG_SERVICE as string}/ui/flow`,
+      {
+        params: {
+          domain: domain,
+          version: version,
+          usecase: usecaseId,
+        },
       },
-    },
-  );
-  const flows = flowResponse.data.data.flows;
+    );
+    flows = flowResponse.data.data.flows as any[];
+  }
   const map: Record<string, any> = {};
   for (const flow of flows) {
     map[flow.id] = flow;
@@ -92,6 +98,7 @@ export const createSessionService = async (
     flowConfigs: map,
     activeFlow: null,
     activeStep: 0,
+    ...fd?.sessionFields,
   };
 
   try {

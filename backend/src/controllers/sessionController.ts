@@ -11,6 +11,7 @@ import {
 	updateSessionService,
 	setMockSession,
 } from "../services/sessionService";
+import { SessionRequestError } from "../services/fd/fdSession";
 import {
 	OrganisationNotAllowedError,
 	resolveSessionOwner,
@@ -20,7 +21,8 @@ import logger from "@ondc/automation-logger";
 import { getLoggerMeta } from "../utils/logger-meta-utilts";
 
 const SESSION_EXPIRY = 3600; // 1 hour
-const COOKIE_OPTIONS = { maxAge: SESSION_EXPIRY, httpOnly: true };
+// Express takes maxAge in milliseconds; SESSION_EXPIRY is seconds.
+const COOKIE_OPTIONS = { maxAge: SESSION_EXPIRY * 1000, httpOnly: true };
 
 // Helper function to set session cookie
 const setSessionCookie = (res: Response, sessionId: string) => {
@@ -57,6 +59,13 @@ export const createSession = async (req: Request, res: Response) => {
 	} catch (error: any) {
 		if (error instanceof OrganisationNotAllowedError) {
 			res.status(403).send({ message: error.message });
+			return;
+		}
+		// FLOWGEN: an FD session refused on purpose (no declaration, declaration errors, testing mode
+		// misconfigured) keeps its status and findings instead of becoming a generic 500.
+		if (error instanceof SessionRequestError) {
+			logger.info("Session refused", getLoggerMeta(req), error.body);
+			res.status(error.status).send(error.body);
 			return;
 		}
 		logger.error("Error creating session", getLoggerMeta(req), error);

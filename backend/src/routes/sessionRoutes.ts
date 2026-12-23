@@ -10,6 +10,7 @@ import {
 	requestForFlowPermission,
 	updateSession,
 } from "../controllers/sessionController";
+import { getFdDeclarationSamples, previewFdDeclaration } from "../controllers/fdDeclarationController";
 import validateRequiredParams from "../middlewares/generic";
 import otelTracing from "../services/tracing-service";
 
@@ -28,6 +29,11 @@ router.post(
 );
 
 router.post("/playground", createPlaygroundSession);
+
+// FLOWGEN: new-session form helpers (controllers/fdDeclarationController.ts); proxied to config-service.
+// FD: the capability declaration a session is created from.
+router.get("/fd/declaration-samples", getFdDeclarationSamples);
+router.post("/fd/preview", previewFdDeclaration);
 
 router.post(
 	"/expectation",

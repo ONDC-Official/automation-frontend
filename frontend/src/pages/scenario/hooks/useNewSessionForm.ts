@@ -18,6 +18,7 @@ import {
     clearNewSessionDraft,
     type ScenarioFormDraft,
 } from "@store/slices/scenarioDraftSlice";
+import { domainPanel, roleForDomain, withoutPanelFields } from "@pages/scenario/domainPanels";
 
 export function useNewSessionForm({
     domains,
@@ -142,6 +143,9 @@ export function useNewSessionForm({
     const handleDomainChange = (domain: string) => {
         setValue("version", "");
         setValue("usecaseId", "");
+        // Keep the role picked, under the new domain's name for it (domainPanels.ts).
+        const role = watch("npType");
+        if (role) setValue("npType", roleForDomain(domain, role));
         trackSchemaValidationForm("Added domain", domain);
     };
 
@@ -223,7 +227,9 @@ export function useNewSessionForm({
             });
             return;
         }
-        await onSubmit(data);
+        // A domain with a panel builds its own request; others drop the panels' own values.
+        const panel = domainPanel(data.domain);
+        await onSubmit(panel ? panel.toRequest(data) : withoutPanelFields(data));
     };
 
     const selectedSavedConfig = selectedSavedConfigKey
@@ -295,6 +301,7 @@ export function useNewSessionForm({
             isSavingConfig,
             onSaveConfig: handleSaveConfig,
             onConfigNameChange: () => clearErrors("configName"),
+            setValue,
             versionOptions,
             usecaseOptions,
             // configOptions,

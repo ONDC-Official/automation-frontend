@@ -8,12 +8,15 @@ import { SessionFormActions } from "@pages/scenario/SessionFormActions";
 import { IManualSessionFormProps } from "@pages/scenario/types";
 import { sortedDomainOptions } from "@pages/scenario/constants";
 import { FIELD_TOOLTIPS } from "@pages/scenario/fieldTooltips";
+import { domainPanel } from "@pages/scenario/domainPanels";
 
 export const ManualSessionForm = ({
     domains,
     hasSavedPrefs,
     isSubmitting,
     control,
+    register,
+    errors,
     handleSubmit,
     watch,
     canSaveConfig,
@@ -21,6 +24,7 @@ export const ManualSessionForm = ({
     isSavingConfig,
     onSaveConfig,
     onConfigNameChange,
+    setValue,
     versionOptions,
     usecaseOptions,
     // configOptions,
@@ -32,6 +36,8 @@ export const ManualSessionForm = ({
     onCancel,
 }: IManualSessionFormProps) => {
     const watchedDomain = watch("domain");
+    // A domain with a panel (domainPanels.ts) names its roles and adds fields below the role.
+    const panel = domainPanel(watchedDomain);
     const watchedVersion = watch("version");
 
     return (
@@ -126,16 +132,26 @@ export const ManualSessionForm = ({
                         name="npType"
                         label="Your role"
                         floatingLabel
-                        options={[
-                            { label: "Buyer App (BAP)", value: "BAP" },
-                            { label: "Seller App (BPP)", value: "BPP" },
-                        ]}
+                        options={
+                            panel?.roleOptions ?? [
+                                { label: "Buyer App (BAP)", value: "BAP" },
+                                { label: "Seller App (BPP)", value: "BPP" },
+                            ]
+                        }
                         placeholder="Select your role"
                         required
                         tooltip={FIELD_TOOLTIPS.role}
                         onValueChange={(value) => trackSchemaValidationForm("Added np type", value)}
                     />
                     {/* No Environment field: sessions use the default, PRE-PRODUCTION (its only option). */}
+                    {panel && (
+                        <panel.Fields
+                            register={register}
+                            setValue={setValue}
+                            watch={watch}
+                            errors={errors}
+                        />
+                    )}
                 </>
                 {/* )} */}
             </FieldGroup>

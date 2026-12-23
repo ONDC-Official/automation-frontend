@@ -5,6 +5,7 @@ import {
     FieldValues,
     UseFormHandleSubmit,
     UseFormRegister,
+    UseFormSetValue,
     UseFormWatch,
 } from "react-hook-form";
 import { IDomain, IDomainVersion } from "@pages/schema-validation/types";
@@ -17,6 +18,8 @@ export type INewSessionFormValues = IScenarioFormData & {
     configName?: string;
     /** "np_portal" when NP Portal's link pre-filled the form: the config name is then optional. */
     source?: string;
+    /** FD: the capability declaration as typed or loaded (JSON text). */
+    fdDeclarationText?: string;
 };
 
 export type INewSessionFormProps = {
@@ -72,6 +75,7 @@ export type IManualSessionFormProps = {
     isSavingConfig: boolean;
     onSaveConfig: () => void;
     onConfigNameChange: () => void;
+    setValue: UseFormSetValue<INewSessionFormValues>;
     versionOptions: string[];
     usecaseOptions: string[];
     // configOptions: string[];
@@ -96,6 +100,13 @@ export interface IScenarioFormData {
     env: string;
     /** NP Portal organisation the session is for; only set for ONDC logins. */
     orgId?: string;
+    // FLOWGEN: FD-only fields sent with POST /sessions (ui-backend sessionService reads them).
+    /** FD: the participant's subscriber id. */
+    subscriberId?: string;
+    /** FD: the participant's capability declaration; flows are generated from it. */
+    fdDeclaration?: unknown;
+    /** FD testing mode: the workbench plays both sides (the backend sets URL and subscriber id). */
+    fdTesting?: boolean;
 }
 
 export interface ISessionResponse {

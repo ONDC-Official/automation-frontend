@@ -7,6 +7,11 @@ import scenarioDraftSlice from "@store/slices/scenarioDraftSlice";
 import type { IDomain } from "@pages/schema-validation/types";
 import NewSessionForm from "@pages/scenario/NewSessionForm";
 
+// FdDeclarationFields (FD's declaration block in this form) calls the backend through
+// apiClient.ts, which reads import.meta. These tests never pick the FD domain.
+jest.mock("@services/apiClient", () => ({
+    axiosInstance: { get: jest.fn(() => Promise.resolve({ data: { data: {} } })), post: jest.fn() },
+}));
 // constants.ts reads import.meta, which Jest cannot parse.
 jest.mock("@pages/scenario/constants", () => ({
     getScenarioDomainLabel: (key: string) => key,

@@ -60,6 +60,7 @@ import { ConfigDetailPanel } from "@pages/scenario/ConfigDetailPanel";
 import { Button } from "@components/Shadcn/Button";
 import { ROUTES } from "@constants/routes";
 import { cn } from "@/lib/utils";
+import { domainPanel } from "@pages/scenario/domainPanels";
 
 const Scenario = () => {
     const {
@@ -159,6 +160,9 @@ const Scenario = () => {
                 },
             }).unwrap();
             const sessionID = response.sessionId;
+            // FD testing mode: the backend names the session's participant (the workbench's own endpoint).
+            const echoedUrl = (response as { subscriberUrl?: string }).subscriberUrl;
+            if (echoedUrl) data = { ...data, subscriberUrl: echoedUrl };
             dispatch(setScenarioSession(response.sessionId));
             const currentUrl = window.location.origin;
             const newTabUrl = `${currentUrl}/flow-testing?sessionId=${sessionID}&subscriberUrl=${encodeURIComponent(data.subscriberUrl)}&role=${data.npType}`;
@@ -173,6 +177,13 @@ const Scenario = () => {
                 window.location.href = newTabUrl;
             }
         } catch (e) {
+            // A domain with a panel explains its refusals (domainPanels.ts).
+            // RTK Query puts the response body on `data` (axios put it on `response.data`).
+            const refusal = domainPanel(data.domain)?.refusal((e as { data?: unknown })?.data);
+            if (refusal) {
+                toast.error(refusal);
+                return;
+            }
             toast.error("Error while creating session");
             console.error("error while sending response", e);
         }
@@ -181,6 +192,14 @@ const Scenario = () => {
     const onSubmit = async (data: IScenarioFormData) => {
         try {
             if (isTestingSubscriberUrl(data.subscriberUrl)) {
+                // A domain with a panel picks its own testing sessions (domainPanels.ts).
+                const panel = domainPanel(data.domain);
+                if (panel) {
+                    const { sessions, note } = await panel.testingSessions(data);
+                    for (const session of sessions) await createAndOpenSession(session);
+                    toast.info(note);
+                    return;
+                }
                 for (const side of testingPairSessions(data.domain, data.version)) {
                     await createAndOpenSession({ ...data, ...side });
                 }

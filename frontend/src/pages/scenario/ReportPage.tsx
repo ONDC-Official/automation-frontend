@@ -7,6 +7,8 @@ import { Button } from "@components/Shadcn/Button";
 import { InfoSection } from "@components/DomainFlowRunner/InfoSection";
 import { REPORT_INFO_LABELS } from "@components/DomainFlowRunner/constants";
 import type { IReportPageProps } from "@components/DomainFlowRunner/types";
+// FLOWGEN: FD reports name the role (Investor App / Deposit Issuer) instead of BAP / BPP.
+import { npTypeLabel } from "@utils/fd-role";
 
 export function ReportPage({ sessionId, report, setStep }: IReportPageProps) {
     const [sessionData, setSessionData] = useState<Record<string, unknown> | null>(null);
@@ -36,7 +38,11 @@ export function ReportPage({ sessionId, report, setStep }: IReportPageProps) {
         domain: (sessionData?.domain as string) || "-",
         usecaseId: (sessionData?.usecaseId as string) || "-",
         version: (sessionData?.version as string) || "-",
-        npType: (sessionData?.npType as string) || "-",
+        npType:
+            npTypeLabel(
+                sessionData?.domain as string | undefined,
+                sessionData?.npType as string | undefined
+            ) || "-",
         env: (sessionData?.env as string) || "-",
     };
 

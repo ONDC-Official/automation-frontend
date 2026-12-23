@@ -8,6 +8,11 @@ import { ScenarioGuideDialog } from "@pages/scenario/ScenarioGuideDialog";
 import { LocationSessionHistory } from "@pages/scenario/LocationSessionHistory";
 import type { INewSessionFormValues } from "@pages/scenario/types";
 
+// FdDeclarationFields (FD's declaration block in this form) calls the backend through
+// apiClient.ts, which reads import.meta. These tests never pick the FD domain.
+jest.mock("@services/apiClient", () => ({
+    axiosInstance: { get: jest.fn(() => Promise.resolve({ data: { data: {} } })), post: jest.fn() },
+}));
 // constants.ts reads import.meta, which Jest cannot parse.
 jest.mock("@pages/scenario/constants", () => ({
     getScenarioDomainLabel: (key: string) => key,
@@ -172,7 +177,7 @@ describe("Create new session form", () => {
         canSaveConfig = false,
         onSaveConfig = jest.fn(),
     }) => {
-        const { control, handleSubmit, watch, register, formState } =
+        const { control, handleSubmit, watch, register, formState, setValue } =
             useForm<INewSessionFormValues>({
                 defaultValues: {
                     subscriberUrl: "",
@@ -193,6 +198,7 @@ describe("Create new session form", () => {
                 isSubmitting={false}
                 control={control}
                 register={register}
+                setValue={setValue}
                 errors={formState.errors}
                 handleSubmit={handleSubmit}
                 watch={watch}
