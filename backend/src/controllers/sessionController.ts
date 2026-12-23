@@ -10,8 +10,8 @@ import {
 	requestForFlowPermissionService,
 	updateSessionService,
 	setMockSession,
-	SessionRequestError,
 } from "../services/sessionService";
+import { SessionRequestError } from "../services/fd/fdSession";
 import {
 	OrganisationNotAllowedError,
 	resolveSessionOwner,

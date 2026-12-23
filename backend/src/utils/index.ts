@@ -1,4 +1,5 @@
-import { FD_DOMAIN, getSessionService } from "../services/sessionService";
+import { getSessionService } from "../services/sessionService";
+import { FD_DOMAIN } from "../services/fd/constants";
 import { getUser, createUser } from "../services/dbService";
 import logger from "@ondc/automation-logger";
 

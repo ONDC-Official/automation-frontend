@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const session = vi.fn();
 vi.mock("../services/sessionService", () => ({
-	FD_DOMAIN: "ONDC:FIS14:FD",
 	getSessionService: (id: string) => session(id),
 }));
 vi.mock("../services/dbService", () => ({ getUser: vi.fn(), createUser: vi.fn() }));
