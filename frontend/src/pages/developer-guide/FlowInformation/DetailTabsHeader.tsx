@@ -9,7 +9,7 @@ interface DetailTabsHeaderProps {
     hasStep: boolean;
     hasXValidations: boolean;
     hasXInputFormDoc?: boolean;
-    hasSequenceDiagram: boolean;
+    hasSequenceDiagram?: boolean;
     hasFormHtml?: boolean;
 }
 

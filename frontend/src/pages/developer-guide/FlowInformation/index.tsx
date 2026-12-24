@@ -85,7 +85,6 @@ const FlowInformation: FC<FlowInformationProps> = ({
         if (xInputFormContent) order.push("xinput-form");
         return order;
     }, [
-        hasExampleObject,
         selectedStep,
         hasXValidations,
         xInputFormContent,
