@@ -15,6 +15,8 @@ export type INewSessionFormValues = IScenarioFormData & {
     config?: string;
     /** Only used by "Save config": the name the details are saved under. */
     configName?: string;
+    /** "np_portal" when NP Portal's link pre-filled the form: the config name is then optional. */
+    source?: string;
 };
 
 export type INewSessionFormProps = {
@@ -28,7 +30,12 @@ export type INewSessionFormProps = {
     /** Every name the user has already saved a config under, to refuse a repeat. */
     existingConfigNames?: string[];
     /** Saves the details under `name`; resolves true once saved. */
-    onSaveConfig?: (name: string, data: IScenarioFormData) => Promise<boolean>;
+    /** `quiet`: skip the "Config saved" message (Submit saves, then starts the session). */
+    onSaveConfig?: (
+        name: string,
+        data: IScenarioFormData,
+        options?: { quiet?: boolean }
+    ) => Promise<boolean>;
     /** Called after Cancel clears the form (e.g. to leave "continue without login"). */
     onCancel?: () => void;
 };
@@ -60,6 +67,8 @@ export type IManualSessionFormProps = {
     handleSubmit: UseFormHandleSubmit<INewSessionFormValues>;
     watch: UseFormWatch<INewSessionFormValues>;
     canSaveConfig: boolean;
+    /** The form came from NP Portal's link: an empty config name gets a generated one. */
+    isConfigNameOptional?: boolean;
     isSavingConfig: boolean;
     onSaveConfig: () => void;
     onConfigNameChange: () => void;

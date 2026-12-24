@@ -11,6 +11,7 @@ export const DEFAULT_VALUES: INewSessionFormValues = {
     orgId: "",
     config: "",
     configName: "",
+    source: "",
 };
 
 /** Friendly labels for the Scenario Testing "Select Domain" field, keyed by the raw domain key the API returns. */
