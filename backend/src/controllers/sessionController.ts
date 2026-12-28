@@ -45,15 +45,18 @@ export const createSession = async (req: Request, res: Response) => {
 			req.body?.orgId,
 			getLoggerMeta(req)
 		);
+		const data = { ...req.body, ...owner };
 		const response = await createSessionService(
 			sessionId,
-			{ ...req.body, ...owner },
+			data,
 			getLoggerMeta(req)
 		);
 		setSessionCookie(res, sessionId);
 		res.status(201).send({
 			sessionId: sessionId,
-			subscriberUrl: req.body.subscriberUrl,
+			// FD testing mode sets the participant to the workbench's own endpoint on `data`; the
+			// frontend opens the session and looks up its transactions with this URL.
+			subscriberUrl: data.subscriberUrl,
 			message: response,
 		});
 	} catch (error: any) {
