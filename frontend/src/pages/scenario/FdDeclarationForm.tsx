@@ -12,9 +12,9 @@ import { ReactNode, createContext, useContext } from "react";
  */
 
 type Decl = Record<string, any>;
-type Opt = [string, string];
+export type Opt = [string, string];
 
-const GRP: Opt[] = [
+export const GRP: Opt[] = [
     ["DISCOVERY", "Discovery"],
     ["BOOKING", "Booking"],
     ["SERVICING", "Servicing"],
@@ -29,25 +29,25 @@ const PC: Opt[] = [
     ["RECURRING", "Recurring"],
     ["FLEXI", "Flexi"],
 ];
-const KY: Opt[] = [
+export const KY: Opt[] = [
     ["ISSUER_HOSTED", "Issuer hosted"],
     ["CKYC_LOOKUP", "CKYC lookup"],
     ["EXISTING_RELATIONSHIP", "Existing relationship"],
     ["NETWORK_KYC_PROVIDER", "Network KYC provider"],
     ["AA_MEDIATED", "AA mediated"],
 ];
-const PY: Opt[] = [
+export const PY: Opt[] = [
     ["UPI", "UPI"],
     ["IMPS", "IMPS"],
     ["NET_BANKING", "Net banking"],
 ];
-const VK: Opt[] = [
+export const VK: Opt[] = [
     ["BEFORE_FUNDING", "Before funding"],
     ["AFTER_FUNDING", "After funding"],
     ["EITHER", "Either"],
     ["NOT_REQUIRED", "Not required"],
 ];
-const MO: Opt[] = [
+export const MO: Opt[] = [
     ["AUTO_RENEW_PRINCIPAL", "Renew principal"],
     ["AUTO_RENEW_PRINCIPAL_AND_INTEREST", "Renew principal + interest"],
     ["CREDIT_TO_LINKED_ACCOUNT", "Credit to account"],
@@ -59,7 +59,7 @@ const PF: Opt[] = [
     ["HALF_YEARLY", "Half-yearly"],
     ["ANNUAL", "Annual"],
 ];
-const SV: Opt[] = [
+export const SV: Opt[] = [
     ["MATURITY_INSTRUCTION_UPDATE", "Maturity instruction update"],
     ["NOMINEE_UPDATE", "Nominee update"],
     ["PAYOUT_ACCOUNT_CHANGE", "Payout account change"],
@@ -119,7 +119,7 @@ const RES = new Set([
     "LOAN_AGAINST_DEPOSIT",
     "RE_KYC",
 ]);
-const ACTIVE = (l: Opt[]) => l.filter(([v]) => !RES.has(v));
+export const ACTIVE = (l: Opt[]) => l.filter(([v]) => !RES.has(v));
 
 const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -257,7 +257,7 @@ export const blankDeclaration = (
 
 /* ---------- small pieces ---------- */
 
-const Fieldset = ({
+export const Fieldset = ({
     title,
     field,
     why,
@@ -278,7 +278,7 @@ const Fieldset = ({
     </fieldset>
 );
 
-const chipCls = (on: boolean, res: boolean) =>
+export const chipCls = (on: boolean, res: boolean) =>
     `inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] ${
         on ? "border-sky-600 bg-sky-50" : "border-gray-300 bg-white"
     } ${res ? "border-dashed text-gray-500" : ""}`;

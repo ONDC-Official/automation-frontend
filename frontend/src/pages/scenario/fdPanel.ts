@@ -51,9 +51,9 @@ export const fdPanel: DomainPanel = {
         return `${message}: ${shown}${errs.length > 3 ? ` (+${errs.length - 3} more)` : ""}`;
     },
 
-    // Both sessions get the same flows, generated from an investor app's declaration (the
-    // form's, else the investor sample); the backend points each session at the workbench's own
-    // investor-app or issuer endpoint.
+    // Both sessions get the same flows, generated for the form's declaration's role (an investor
+    // app's, or an issuer's on its own schemes; else the investor sample); the backend points each
+    // session at the workbench's own investor-app or issuer endpoint.
     async testingSessions(data) {
         const { declaration } = await fdTestingDeclaration(data.fdDeclaration);
         return {
