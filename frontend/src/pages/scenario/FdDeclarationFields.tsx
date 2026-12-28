@@ -12,6 +12,10 @@ import { Button } from "@/components/Shadcn/Button/button";
 import { INewSessionFormValues } from "@/pages/scenario/types";
 import { FdDeclarationForm, blankDeclaration } from "@/pages/scenario/FdDeclarationForm";
 import {
+    FdCompatibilityPreview,
+    FdCounterpartyPanel,
+} from "@/pages/scenario/FdCompatibilityPreview";
+import {
     FD_DOMAIN,
     FD_ROLE_OPTIONS,
     fdNpType,
@@ -42,24 +46,32 @@ type Preview = {
     testing?: boolean;
     /** Testing mode replaced a non-investor declaration with the investor sample. */
     usedSample?: boolean;
+    /** The declaration that was checked, for the compatibility preview. */
+    declaration?: unknown;
+    /** The declaration or the counterparty profile changed since this check. */
+    stale?: boolean;
 };
 
 /** The form's testing mode: the workbench plays both sides (subscriber URL https://testing). */
 export const isFdTestingUrl = (url: string | undefined): boolean =>
     ["https://testing", "http://testing"].includes((url ?? "").trim());
 
+/** The role a testing-mode session generates for: the declaration's own (BAP investor app, BPP issuer). */
+export function fdTestingNpType(declaration: unknown): "BAP" | "BPP" | undefined {
+    const role = (declaration as { participant?: { role?: string } } | undefined)?.participant
+        ?.role;
+    return role === "INVESTOR_APP" ? "BAP" : role === "DEPOSIT_ISSUER" ? "BPP" : undefined;
+}
+
 /**
- * The declaration a testing-mode session generates from: both sides get the flows of an investor
- * app's declaration, so any other declaration is replaced by the investor sample.
+ * The declaration a testing-mode session generates from: both sides get the flows of the
+ * declaration's role (an investor app's, or an issuer's on its own schemes); a declaration with
+ * neither role is replaced by the investor sample.
  */
 export async function fdTestingDeclaration(
     declaration: unknown
 ): Promise<{ declaration: unknown; usedSample: boolean }> {
-    if (
-        (declaration as { participant?: { role?: string } } | undefined)?.participant?.role ===
-        "INVESTOR_APP"
-    )
-        return { declaration, usedSample: false };
+    if (fdTestingNpType(declaration)) return { declaration, usedSample: false };
     const samples = await axiosInstance.get<{ data: Record<string, unknown> }>(
         `/sessions/fd/declaration-samples`
     );
@@ -122,10 +134,22 @@ export const FdDeclarationFields = ({
     useEffect(() => {
         if (!role) return;
         const parsed = parseDeclaration(text).value as
-            | { participant?: { role?: string; subscriberId?: unknown } }
+            | { participant?: { role?: string; subscriberId?: unknown }; counterparty?: unknown }
             | undefined;
         if (parsed?.participant?.role === role) return;
         if (text && text.trim() && !parsed) return; // invalid JSON: leave it for the JSON tab
+        // An edited counterparty profile is for the other role: warn before it is discarded.
+        const was = parsed?.participant?.role;
+        if (
+            parsed?.counterparty &&
+            (was === "DEPOSIT_ISSUER" || was === "INVESTOR_APP") &&
+            !window.confirm(
+                "Changing the role starts a new declaration and discards your counterparty profile edits. Continue?"
+            )
+        ) {
+            setValue("npType", was === "DEPOSIT_ISSUER" ? "Deposit Issuer" : "Investor App");
+            return;
+        }
         const sid =
             typeof parsed?.participant?.subscriberId === "string"
                 ? parsed.participant.subscriberId
@@ -142,9 +166,10 @@ export const FdDeclarationFields = ({
             .catch(() => setSamples({}));
     }, []);
 
-    // A changed declaration, role, version or testing mode (subscriber URL) makes the last check stale.
+    // A changed declaration (or counterparty profile), role, version or testing mode (subscriber URL)
+    // marks the last check out of date until it runs again.
     useEffect(() => {
-        setPreview(undefined);
+        setPreview((p) => p && { ...p, stale: true });
         setRefusal(undefined);
     }, [text, npType, version, testingUrl]);
 
@@ -175,8 +200,8 @@ export const FdDeclarationFields = ({
         }
         setChecking(true);
         try {
-            // Check exactly what the session will get: testing mode generates as the investor app,
-            // from an investor declaration, and keeps only the flows the workbench can self-play.
+            // Check exactly what the session will get: testing mode generates for the declaration's
+            // own role and keeps only the flows the workbench can self-play.
             const subscriberUrl = watch("subscriberUrl");
             const testing = isFdTestingUrl(subscriberUrl);
             const t = testing
@@ -185,12 +210,17 @@ export const FdDeclarationFields = ({
             const r = await axiosInstance.post<{ data: Preview }>(`/sessions/fd/preview`, {
                 domain,
                 version,
-                npType: testing ? "BAP" : fdNpType(npType),
+                npType: testing ? fdTestingNpType(t.declaration) : fdNpType(npType),
                 declaration: testing
                     ? t.declaration
                     : withFdSubscriberId(t.declaration, subscriberUrl),
             });
-            setPreview({ ...r.data.data, testing, usedSample: t.usedSample });
+            setPreview({
+                ...r.data.data,
+                testing,
+                usedSample: t.usedSample,
+                declaration: t.declaration,
+            });
             setRefusal(undefined);
         } catch (e) {
             const body = (e as AxiosError).response?.data as { message?: string } | undefined;
@@ -210,195 +240,246 @@ export const FdDeclarationFields = ({
     const notInTesting = preview?.plan.filter((p) => p.runnable && !inSession(p)) ?? [];
     const blocked = preview?.plan.filter((p) => !p.runnable) ?? [];
 
+    const tabClass = (on: boolean) =>
+        `rounded-md border px-3 py-1 text-sm font-semibold ${
+            on ? "border-sky-600 bg-sky-600 text-white" : "border-sky-600 bg-white text-sky-700"
+        }`;
+
     return (
-        <div className="space-y-3 rounded-md border border-sky-200 bg-sky-50/40 p-4">
-            <div>
-                <div className="text-sm font-semibold text-gray-800">Capability declaration</div>
+        // Spans both form columns: your declaration and the mock counterparty side by side, the check below.
+        <div className="space-y-3 rounded-md border border-sky-200 bg-sky-50/40 p-4 sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-gray-500">
-                    FD flows are generated from what your {roleLabel(npType) || "app"} declares:
-                    schemes, bounds, KYC methods, nomination and payment modes.
+                    FD flows are generated from what your {roleLabel(npType) || "app"} declares,
+                    tested against the mock counterparty on the right.
                 </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-                {Object.keys(samples).length > 0 && (
-                    <select
-                        className="h-9 rounded-md border border-gray-300 bg-white px-2 text-sm"
-                        value=""
-                        onChange={(e) => e.target.value && load(samples[e.target.value])}
-                    >
-                        <option value="">Load a sample…</option>
-                        {Object.keys(samples).map((k) => (
-                            <option key={k} value={k}>
-                                {k}
-                            </option>
-                        ))}
-                    </select>
-                )}
-                <label className="h-9 cursor-pointer rounded-md border border-gray-300 bg-white px-3 text-sm leading-9 hover:bg-gray-50">
-                    Load file
-                    <input
-                        type="file"
-                        accept="application/json,.json"
-                        className="hidden"
-                        onChange={(e) => {
-                            void onFile(e.target.files?.[0]);
-                            e.target.value = "";
-                        }}
-                    />
-                </label>
-                <Button
-                    type="button"
-                    variant="outline"
-                    disabled={checking || !npType || !version}
-                    onClick={() => void check()}
-                >
-                    {checking ? "Checking…" : "Check declaration"}
-                </Button>
-                {(!npType || !version) && (
-                    <span className="text-xs text-gray-500">
-                        select version and app type to check
-                    </span>
-                )}
-            </div>
-
-            <div className="flex gap-1" role="tablist" aria-label="Declaration input">
-                {(["form", "json"] as const).map((m) => (
-                    <button
-                        key={m}
-                        type="button"
-                        role="tab"
-                        aria-selected={mode === m}
-                        onClick={() => setMode(m)}
-                        className={`rounded-md border px-3 py-1 text-sm font-semibold ${
-                            mode === m
-                                ? "border-sky-600 bg-sky-600 text-white"
-                                : "border-sky-600 bg-white text-sky-700"
-                        }`}
-                    >
-                        {m === "form" ? "Form" : "JSON"}
-                    </button>
-                ))}
-            </div>
-
-            {mode === "form" &&
-                (() => {
-                    if (!role)
-                        return (
-                            <p className="text-xs text-gray-500">
-                                Select the app type to fill the form.
-                            </p>
-                        );
-                    const parsed = parseDeclaration(text);
-                    if (parsed.error)
-                        return (
-                            <p className="text-xs text-red-600">
-                                {parsed.error}. Fix it in the JSON tab.
-                            </p>
-                        );
-                    return (
-                        <FdDeclarationForm
-                            value={parsed.value as Record<string, unknown>}
-                            onChange={(next) =>
-                                setValue("fdDeclarationText", JSON.stringify(next, null, 2), {
-                                    shouldValidate: true,
-                                })
-                            }
-                        />
-                    );
-                })()}
-
-            <textarea
-                hidden={mode !== "json"}
-                rows={12}
-                spellCheck={false}
-                placeholder='{ "participant": { … }, "schemes": [ … ] }'
-                className="w-full rounded-md border border-gray-300 bg-white p-2 font-mono text-xs"
-                {...register("fdDeclarationText", {
-                    validate: (v) => {
-                        if (domain !== FD_DOMAIN) return true;
-                        const parsed = parseDeclaration(v);
-                        return parsed.error ?? true;
-                    },
-                })}
-            />
-            {errors.fdDeclarationText?.message && (
-                <p className="text-xs text-red-600">{errors.fdDeclarationText.message}</p>
-            )}
-
-            {refusal && (
-                <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs">
-                    <div className="font-semibold text-red-700">{refusal.message}</div>
-                    <FindingList findings={refusal.findings} />
-                </div>
-            )}
-
-            {preview && (
-                <div className="space-y-2 rounded-md border border-green-200 bg-green-50 p-3 text-xs">
-                    <div className="font-semibold text-green-800">
-                        {runnable.length} of {preview.plan.length} flows runnable
-                        {preview.role ? ` for a ${preview.role}` : ""}
-                        {preview.testing ? " in testing mode" : ""}
-                    </div>
-                    {preview.usedSample && (
-                        <div className="text-amber-700">
-                            Testing mode generates both sides from an investor app&apos;s
-                            declaration. This one is not an investor app&apos;s, so the investor
-                            sample is used: these are the flows you will get.
-                        </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    {(!npType || !version) && (
+                        <span className="text-xs text-gray-500">
+                            select version and app type to check
+                        </span>
                     )}
-                    <FindingList findings={preview.findings} />
-                    <details>
-                        <summary className="cursor-pointer text-gray-700">
-                            Runnable flows ({runnable.length})
-                        </summary>
-                        <ul className="ml-4 list-disc">
-                            {runnable.map((p) => (
-                                <li key={p.flowId} title={p.why}>
-                                    {p.name} <span className="text-gray-400">{p.flowId}</span>
-                                </li>
+                    {Object.keys(samples).length > 0 && (
+                        <select
+                            className="h-9 rounded-md border border-gray-300 bg-white px-2 text-sm"
+                            value=""
+                            onChange={(e) => e.target.value && load(samples[e.target.value])}
+                        >
+                            <option value="">Load a sample…</option>
+                            {Object.keys(samples).map((k) => (
+                                <option key={k} value={k}>
+                                    {k}
+                                </option>
                             ))}
-                        </ul>
-                    </details>
-                    {notInTesting.length > 0 && (
-                        <details>
-                            <summary className="cursor-pointer text-gray-700">
-                                Need a real participant, not in testing mode ({notInTesting.length})
-                            </summary>
-                            <ul className="ml-4 list-disc">
-                                {notInTesting.map((p) => (
-                                    <li key={p.flowId} title={p.why}>
-                                        {p.name}{" "}
-                                        <span className="text-gray-400">
-                                            a side must deviate on purpose
-                                        </span>
-                                    </li>
-                                ))}
-                            </ul>
-                        </details>
+                        </select>
                     )}
-                    {blocked.length > 0 && (
-                        <details>
-                            <summary className="cursor-pointer text-gray-700">
-                                Not yet runnable on the workbench ({blocked.length})
-                            </summary>
-                            <ul className="ml-4 list-disc">
-                                {blocked.map((p) => (
-                                    <li key={p.flowId} title={p.why}>
-                                        {p.name}
-                                        {p.waitsOn?.length ? (
-                                            <span className="text-gray-400">
-                                                {" "}
-                                                waits on {p.waitsOn.join(", ")}
-                                            </span>
-                                        ) : null}
-                                    </li>
-                                ))}
-                            </ul>
-                        </details>
-                    )}
+                    <label className="h-9 cursor-pointer rounded-md border border-gray-300 bg-white px-3 text-sm leading-9 hover:bg-gray-50">
+                        Load file
+                        <input
+                            type="file"
+                            accept="application/json,.json"
+                            className="hidden"
+                            onChange={(e) => {
+                                void onFile(e.target.files?.[0]);
+                                e.target.value = "";
+                            }}
+                        />
+                    </label>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={checking || !npType || !version}
+                        onClick={() => void check()}
+                    >
+                        {checking ? "Checking…" : "Check declaration"}
+                    </Button>
+                </div>
+            </div>
+
+            {testingUrl && (
+                <div className="rounded-md border border-sky-300 bg-white p-2 text-xs text-gray-700">
+                    <span className="font-semibold">Testing mode:</span> the workbench plays both
+                    sides, no real server is used. Flows come from this {roleLabel(npType) || "app"}{" "}
+                    declaration and two tabs open. Start each flow in the Investor App (BAP) tab
+                    first.
                 </div>
             )}
+
+            <div className="grid items-start gap-4 lg:grid-cols-2">
+                <div className="min-w-0 overflow-hidden rounded-md border border-sky-200 bg-white">
+                    <div className="flex items-center justify-between gap-2 bg-sky-50 px-4 py-3">
+                        <div>
+                            <div className="text-sm font-semibold text-gray-800">
+                                Your capability declaration
+                            </div>
+                            <div className="text-xs text-gray-500">
+                                {roleLabel(npType) || "Select the app type"}
+                            </div>
+                        </div>
+                        <div className="flex gap-1" role="tablist" aria-label="Declaration input">
+                            {(["form", "json"] as const).map((m) => (
+                                <button
+                                    key={m}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={mode === m}
+                                    onClick={() => setMode(m)}
+                                    className={tabClass(mode === m)}
+                                >
+                                    {m === "form" ? "Form" : "JSON"}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                    <div className="space-y-3 p-4">
+                        {mode === "form" &&
+                            (() => {
+                                if (!role)
+                                    return (
+                                        <p className="text-xs text-gray-500">
+                                            Select the app type to fill the form.
+                                        </p>
+                                    );
+                                const parsed = parseDeclaration(text);
+                                if (parsed.error)
+                                    return (
+                                        <p className="text-xs text-red-600">
+                                            {parsed.error}. Fix it in the JSON tab.
+                                        </p>
+                                    );
+                                return (
+                                    <FdDeclarationForm
+                                        value={parsed.value as Record<string, unknown>}
+                                        onChange={(next) =>
+                                            setValue(
+                                                "fdDeclarationText",
+                                                JSON.stringify(next, null, 2),
+                                                {
+                                                    shouldValidate: true,
+                                                }
+                                            )
+                                        }
+                                    />
+                                );
+                            })()}
+
+                        <textarea
+                            hidden={mode !== "json"}
+                            rows={12}
+                            spellCheck={false}
+                            placeholder='{ "participant": { … }, "schemes": [ … ] }'
+                            className="w-full rounded-md border border-gray-300 bg-white p-2 font-mono text-xs"
+                            {...register("fdDeclarationText", {
+                                validate: (v) => {
+                                    if (domain !== FD_DOMAIN) return true;
+                                    const parsed = parseDeclaration(v);
+                                    return parsed.error ?? true;
+                                },
+                            })}
+                        />
+                        {errors.fdDeclarationText?.message && (
+                            <p className="text-xs text-red-600">
+                                {errors.fdDeclarationText.message}
+                            </p>
+                        )}
+                    </div>
+                </div>
+
+                <FdCounterpartyPanel
+                    declaration={parseDeclaration(text).value}
+                    onChange={(next) =>
+                        setValue("fdDeclarationText", JSON.stringify(next, null, 2), {
+                            shouldValidate: true,
+                        })
+                    }
+                />
+            </div>
+
+            <div className="space-y-3">
+                {refusal && (
+                    <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs">
+                        <div className="font-semibold text-red-700">{refusal.message}</div>
+                        <FindingList findings={refusal.findings} />
+                    </div>
+                )}
+
+                {preview?.stale && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+                        <span className="font-semibold">Out of date:</span> the declaration or the
+                        counterparty profile changed. Press Check declaration again.
+                    </div>
+                )}
+                {preview && (
+                    <div
+                        className={`space-y-2 rounded-md border border-green-200 bg-green-50 p-3 text-xs ${preview.stale ? "opacity-50" : ""}`}
+                    >
+                        <div className="font-semibold text-green-800">
+                            {runnable.length} of {preview.plan.length} flows runnable
+                            {preview.role ? ` for a ${preview.role}` : ""}
+                            {preview.testing ? " in testing mode" : ""}
+                        </div>
+                        {preview.usedSample && (
+                            <div className="text-amber-700">
+                                Testing mode generates both sides from an investor app&apos;s or a
+                                deposit issuer&apos;s declaration. This one names neither role, so
+                                the investor sample is used: these are the flows you will get.
+                            </div>
+                        )}
+                        <FindingList findings={preview.findings} />
+                        <FdCompatibilityPreview declaration={preview.declaration} />
+                        <details>
+                            <summary className="cursor-pointer text-gray-700">
+                                Runnable flows ({runnable.length})
+                            </summary>
+                            <ul className="ml-4 list-disc">
+                                {runnable.map((p) => (
+                                    <li key={p.flowId} title={p.why}>
+                                        {p.name} <span className="text-gray-400">{p.flowId}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </details>
+                        {notInTesting.length > 0 && (
+                            <details>
+                                <summary className="cursor-pointer text-gray-700">
+                                    Need a real participant, not in testing mode (
+                                    {notInTesting.length})
+                                </summary>
+                                <ul className="ml-4 list-disc">
+                                    {notInTesting.map((p) => (
+                                        <li key={p.flowId} title={p.why}>
+                                            {p.name}{" "}
+                                            <span className="text-gray-400">
+                                                a side must deviate on purpose
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </details>
+                        )}
+                        {blocked.length > 0 && (
+                            <details>
+                                <summary className="cursor-pointer text-gray-700">
+                                    Not yet runnable on the workbench ({blocked.length})
+                                </summary>
+                                <ul className="ml-4 list-disc">
+                                    {blocked.map((p) => (
+                                        <li key={p.flowId} title={p.why}>
+                                            {p.name}
+                                            {p.waitsOn?.length ? (
+                                                <span className="text-gray-400">
+                                                    {" "}
+                                                    waits on {p.waitsOn.join(", ")}
+                                                </span>
+                                            ) : null}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </details>
+                        )}
+                    </div>
+                )}
+            </div>
         </div>
     );
 };

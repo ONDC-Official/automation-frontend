@@ -75,4 +75,24 @@ describe("domain panels", () => {
         expect(mockGet).not.toHaveBeenCalled();
         expect(note).toMatch(/Investor App \(BAP\) tab first/);
     });
+
+    it("FD testing mode: an issuer's declaration is kept, so both sides play its own schemes", async () => {
+        const decl = { participant: { role: "DEPOSIT_ISSUER" } };
+        const { sessions } = await domainPanel(FD)!.testingSessions({
+            ...form,
+            fdDeclaration: decl,
+        });
+        expect(sessions.map((s) => s.fdDeclaration)).toEqual([decl, decl]);
+        expect(mockGet).not.toHaveBeenCalled();
+    });
+
+    it("FD testing mode: a declaration with neither role gets the investor sample", async () => {
+        const sample = { participant: { role: "INVESTOR_APP" }, schemes: [] };
+        mockGet.mockResolvedValueOnce({ data: { data: { investor_booking: sample } } });
+        const { sessions } = await domainPanel(FD)!.testingSessions({
+            ...form,
+            fdDeclaration: { participant: {} },
+        });
+        expect(sessions[0].fdDeclaration).toBe(sample);
+    });
 });

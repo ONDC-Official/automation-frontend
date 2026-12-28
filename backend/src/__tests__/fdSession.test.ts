@@ -78,6 +78,25 @@ describe("createSessionService", () => {
 		expect(s.fdDeclaration.participant.subscriberId).toBe("workbench.fd");
 	});
 
+	it("FD testing mode with an issuer's declaration: flows generated for the issuer (its own schemes)", async () => {
+		process.env.FD_WORKBENCH_URL_BASE = "https://wb.example/api-service/ONDC:FIS14:FD/0.1.4/";
+		process.env.FD_WORKBENCH_SUBSCRIBER_ID = "workbench.fd";
+		const decl = { participant: { role: "DEPOSIT_ISSUER" } };
+		await createSessionService("t2", { ...base, npType: "BAP", domain: "ONDC:FIS14:FD", fdDeclaration: decl, fdTesting: true } as any, {});
+		expect(post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ npType: "BPP", testing: true }));
+		const s = await saved("t2");
+		expect(s.subscriberUrl).toBe("https://wb.example/api-service/ONDC:FIS14:FD/0.1.4/investor-app");
+		expect(s.fdDeclaration.participant).toEqual({ role: "DEPOSIT_ISSUER", subscriberId: "workbench.fd" });
+	});
+
+	it("FD testing mode refuses a declaration with neither role", async () => {
+		process.env.FD_WORKBENCH_URL_BASE = "https://wb.example/api-service/ONDC:FIS14:FD/0.1.4/";
+		process.env.FD_WORKBENCH_SUBSCRIBER_ID = "workbench.fd";
+		const run = createSessionService("t3", { ...base, domain: "ONDC:FIS14:FD", fdDeclaration: { participant: {} }, fdTesting: true } as any, {});
+		await expect(run).rejects.toMatchObject({ status: 400, body: { code: "FD_TESTING_DECLARATION" } });
+		expect(post).not.toHaveBeenCalled();
+	});
+
 	it("FD without a declaration is refused with 400", async () => {
 		const run = createSessionService("f2", { ...base, domain: "ONDC:FIS14:FD" } as any, {});
 		await expect(run).rejects.toBeInstanceOf(SessionRequestError);

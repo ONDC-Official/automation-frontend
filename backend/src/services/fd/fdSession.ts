@@ -64,9 +64,10 @@ async function fdSessionFlows(
         domain: data.domain,
         version: data.version,
         // Testing mode (the workbench against itself, one session per side): both sessions get the
-        // same flows and fixtures, generated from the investor app's declaration, so the mock on
-        // each side plays the other's counterpart; only flows with no deliberate deviation.
-        npType: data.fdTesting === true ? "BAP" : data.npType,
+        // same flows and fixtures, generated for the declaration's own role (an investor app's or
+        // an issuer's), so the mock on each side plays the other's counterpart; only flows with no
+        // deliberate deviation.
+        npType: data.fdTesting === true ? fdTestingNpType(data.fdDeclaration) : data.npType,
         declaration: data.fdDeclaration,
         ...(data.fdTesting === true ? { testing: true } : {}),
       },
@@ -96,12 +97,19 @@ async function fdSessionFlows(
   return { flows, meta: meta as FdFlowgenMeta, fixturesKey };
 }
 
+/** The role testing mode generates for: the declaration's own (BAP investor app, BPP issuer). */
+export function fdTestingNpType(declaration: unknown): "BAP" | "BPP" | undefined {
+  const role = (declaration as { participant?: { role?: string } } | undefined)?.participant?.role;
+  return role === "INVESTOR_APP" ? "BAP" : role === "DEPOSIT_ISSUER" ? "BPP" : undefined;
+}
+
 /**
  * FD testing mode (the form's https://testing): the workbench is the participant on both sides,
  * one session per side. The session's participant is the workbench's own investor app (npType BAP)
  * or issuer (BPP) endpoint, so the mock of the other session reaches it, and requests are matched
- * to sessions by the sender's URI. The declaration must be an investor app's: both sessions
- * generate the same flows and fixtures from it. Edits `data` in place (the caller echoes it).
+ * to sessions by the sender's URI. The declaration is an investor app's or an issuer's: both
+ * sessions generate the same flows and fixtures from it, for its role (an issuer's flows book its
+ * own schemes). Edits `data` in place (the caller echoes it).
  */
 export function applyFdTesting(data: SessionCache & { fdDeclaration?: any; subscriberId?: string }): void {
   const base = process.env.FD_WORKBENCH_URL_BASE?.replace(/\/+$/, "");
@@ -112,10 +120,10 @@ export function applyFdTesting(data: SessionCache & { fdDeclaration?: any; subsc
       message: "FD testing mode needs FD_WORKBENCH_URL_BASE and FD_WORKBENCH_SUBSCRIBER_ID on ui-backend.",
     });
   }
-  if (data.fdDeclaration?.participant?.role !== "INVESTOR_APP") {
+  if (!fdTestingNpType(data.fdDeclaration)) {
     throw new SessionRequestError(400, {
       code: "FD_TESTING_DECLARATION",
-      message: "FD testing mode generates both sides' flows from an investor app's declaration.",
+      message: "FD testing mode needs an investor app's or a deposit issuer's declaration (participant.role).",
     });
   }
   data.subscriberUrl = `${base}/${data.npType === "BAP" ? "investor-app" : "issuer"}`;
