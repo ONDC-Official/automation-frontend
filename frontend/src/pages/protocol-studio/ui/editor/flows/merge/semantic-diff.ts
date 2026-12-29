@@ -2,6 +2,8 @@ import { parse } from "@babel/parser";
 
 import type {
     DeltaScope,
+    DiffOptions,
+    IgnorePattern,
     StepDefinition,
     StepDelta,
     StepDiff,
@@ -40,15 +42,44 @@ import type {
  * It is intentionally conservative — when it cannot prove a change is safe it
  * classifies it as an `intent-conflict` so a person looks at it, never the other
  * way round. The engine only PROPOSES; it resolves nothing.
+ *
+ * ## Skip-field controls (`options.ignore`, R3)
+ * An optional {@link DiffOptions} lets a reviewer exclude noisy fields/paths
+ * (timestamps, ids) from the compare. It is a pure PARTITION applied AFTER every
+ * delta has been computed and classified exactly as before: a delta a pattern
+ * targets (see {@link matchesIgnore}) is removed from {@link StepDiff.deltas} —
+ * so it cannot trigger a change/conflict — and recorded in
+ * {@link StepDiff.skipped} instead. Classification of KEPT deltas, the
+ * {@link StepDiff.summary} roll-up, and the whole no-options result are
+ * unchanged. Skipping changes only WHAT IS SHOWN, never the graph.
  */
-export const diffSteps = (before: StepDefinition, after: StepDefinition): StepDiff => {
-    const deltas: StepDelta[] = [
+export const diffSteps = (
+    before: StepDefinition,
+    after: StepDefinition,
+    options?: DiffOptions
+): StepDiff => {
+    const allDeltas: StepDelta[] = [
         ...diffJsonScope("payload", before.payload, after.payload),
         ...diffJsonScope("inputs", before.inputs, after.inputs),
         ...diffSaveData(before.saveData, after.saveData),
         ...diffCode("generate", before.generate, after.generate),
         ...diffCode("validate", before.validate, after.validate),
     ];
+
+    // Partition into kept vs. skipped. With no ignore config the fast path keeps
+    // everything and leaves `skipped` undefined, so the result is byte-for-byte
+    // identical to before this option existed.
+    const patterns = options?.ignore ?? [];
+    const deltas: StepDelta[] = [];
+    const skipped: StepDelta[] = [];
+    if (patterns.length === 0) {
+        deltas.push(...allDeltas);
+    } else {
+        for (const delta of allDeltas) {
+            if (isIgnored(delta, patterns)) skipped.push(delta);
+            else deltas.push(delta);
+        }
+    }
 
     const summary = { noChange: 0, additiveSafe: 0, intentConflict: 0 };
     for (const delta of deltas) {
@@ -57,8 +88,40 @@ export const diffSteps = (before: StepDefinition, after: StepDefinition): StepDi
         else summary.intentConflict += 1;
     }
 
-    return { deltas, summary };
+    // Only attach `skipped` when something was actually hidden, so the field is
+    // absent (not `[]`) for the no-ignore and nothing-matched cases.
+    return skipped.length > 0 ? { deltas, summary, skipped } : { deltas, summary };
 };
+
+// ─────────────────────────── skip-field ignore matching ─────────────────────
+
+/**
+ * True when `delta` is targeted by `pattern`, by the rule documented on
+ * {@link IgnorePattern}. PURE; no classification or graph effect — it only
+ * decides whether a delta is shown in `deltas` or recorded in `skipped`.
+ *
+ * 1. SCOPE — pattern has no `scope`, or `pattern.scope === delta.scope`.
+ * 2. PATH  — `delta.element` equals `pattern.path`, or is nested under it:
+ *    it starts with `pattern.path` followed by a `.` or `[` boundary. The
+ *    boundary check prevents a sibling false match (`context` must not match
+ *    `contextual`). An empty `path` targets nothing.
+ *
+ * Exported so the skip-field predicate can be unit-tested directly.
+ */
+export const matchesIgnore = (delta: StepDelta, pattern: IgnorePattern): boolean => {
+    if (pattern.scope !== undefined && pattern.scope !== delta.scope) return false;
+    if (pattern.path === "") return false;
+    const { element } = delta;
+    return (
+        element === pattern.path ||
+        element.startsWith(`${pattern.path}.`) ||
+        element.startsWith(`${pattern.path}[`)
+    );
+};
+
+/** True when ANY pattern targets the delta. */
+const isIgnored = (delta: StepDelta, patterns: readonly IgnorePattern[]): boolean =>
+    patterns.some((pattern) => matchesIgnore(delta, pattern));
 
 // ───────────────────────────── payload / inputs ─────────────────────────────
 
