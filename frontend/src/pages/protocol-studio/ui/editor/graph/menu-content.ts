@@ -2,6 +2,7 @@ import {
     AdjustmentsHorizontalIcon,
     ArrowRightEndOnRectangleIcon,
     ArrowRightStartOnRectangleIcon,
+    ArrowsPointingInIcon,
     ArrowsPointingOutIcon,
     BoltIcon,
     ClipboardDocumentIcon,
@@ -37,6 +38,7 @@ import {
     templateFromApi,
     UNSOLICITED_APIS,
 } from "@pages/protocol-studio/ui/editor/graph/catalog";
+import { getMergePair } from "@pages/protocol-studio/ui/editor/flows/merge/pairwise";
 import { hasMainWireIntoLevel, isBoundary } from "@pages/protocol-studio/ui/editor/graph/flatten";
 import { BP, getPinPoint } from "@pages/protocol-studio/ui/editor/graph/layout";
 import { formatShortcut } from "@pages/protocol-studio/ui/editor/shortcuts";
@@ -73,6 +75,12 @@ export interface MenuContext {
     addGroup: (template: { name: string; description: string }, at: XYPosition) => void;
     /** Opens the "Group nodes…" dialog, with these nodes ticked. */
     openGroupDialog: (preselected: string[]) => void;
+    /**
+     * Opens the native pairwise merge review on two same-role nodes (D3). The
+     * gesture only OPENS the review; R5 renders it and R6 folds the pair into
+     * one new merged block. Human-driven — it merges nothing on its own.
+     */
+    beginPairwiseMerge: (aId: string, bId: string) => void;
     insertFlow: (flow: PublishedFlow, at: XYPosition) => void;
     /**
      * Duplicate / copy / cut a node — or, when it is part of a selection of
@@ -133,6 +141,32 @@ const getClipboardItems = (ctx: MenuContext, node: StudioNode): GraphMenuItem[] 
             onSelect: () => ctx.cutNode(node.id),
         },
     ];
+};
+
+/**
+ * The native pairwise "Merge with…" item, shown beside "Group with…". Enabled
+ * only when the current selection is exactly two mergeable nodes (D3: equal
+ * `getNodeMatchKey`, computed by `getMergePair`) and `node` is one of them;
+ * otherwise it stays visible but disabled, so the gesture is discoverable
+ * without being offered on an ineligible selection.
+ */
+const getMergeItem = (ctx: MenuContext, node: StudioNode): GraphMenuItem => {
+    const pair = getMergePair(ctx.graph.nodes, ctx.selectedNodeIds);
+    const eligible = pair !== null && (pair.aId === node.id || pair.bId === node.id);
+    return {
+        id: "node:merge",
+        label: "Merge with…",
+        hint: eligible
+            ? "fold two duplicate calls into one merged block"
+            : "select two duplicate calls — same api & owner — to merge",
+        tone: "group",
+        Icon: ArrowsPointingInIcon,
+        keywords: "merge combine fold duplicate consolidate same",
+        disabled: !eligible,
+        onSelect: () => {
+            if (pair) ctx.beginPairwiseMerge(pair.aId, pair.bId);
+        },
+    };
 };
 
 const templateId = (template: NodeTemplate) =>
@@ -483,6 +517,7 @@ const getNodeContent = (ctx: MenuContext, node: StudioNode): MenuContent => {
                     Icon: RectangleGroupIcon,
                     onSelect: () => ctx.openGroupDialog([node.id]),
                 },
+                getMergeItem(ctx, node),
             ],
         },
     ];
@@ -598,6 +633,7 @@ const getDecisionContent = (ctx: MenuContext, node: StudioNode, wired: boolean):
                         Icon: RectangleGroupIcon,
                         onSelect: () => ctx.openGroupDialog([node.id]),
                     },
+                    getMergeItem(ctx, node),
                 ],
             },
             {
@@ -652,6 +688,7 @@ const getGroupContent = (ctx: MenuContext, node: StudioNode, wired: boolean): Me
                         onSelect: () => actions.ungroup(node.id),
                     },
                     ...getClipboardItems(ctx, node),
+                    getMergeItem(ctx, node),
                 ],
             },
             {

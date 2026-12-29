@@ -64,6 +64,7 @@ const makeContext = (insertFlow: jest.Mock): MenuContext => ({
     addNode: jest.fn(),
     addGroup: jest.fn(),
     openGroupDialog: jest.fn(),
+    beginPairwiseMerge: jest.fn(),
     insertFlow,
     duplicateNode: jest.fn(),
     copyNode: jest.fn(),
