@@ -34,7 +34,7 @@ export const ROUTES = {
     PROFILE_HISTORY: "/profile/history",
     /** Issue, inspect and revoke the user's MCP API key. */
     PROFILE_MCP_KEY: "/profile/mcp-key",
-    /** GCR compliance: setup form, or the run view with `?sessionId=`. */
+    /** Former GCR page, now part of Scenario Testing: redirects there. */
     GCR_COMPLIANCE: "/gcr-compliance",
     /** Public page for one stored GCR compliance report (the verify link). */
     GCR_REPORT: "/gcr-compliance/report/:reportId",

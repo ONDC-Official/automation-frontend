@@ -29,7 +29,7 @@ router.use("/unit", unitRoutes);
 router.use("/db", dbRoutes);
 // Business dashboard: shared-password auth + read-only proxy onto automation-db
 router.use("/dashboard", dashboardRoutes);
-// GCR compliance page: its own sessions, flows and report
+// GCR compliance reports made on the former GCR page
 router.use("/gcr", gcrRoutes);
 router.use("/config", configRoutes);
 router.use("/seller", sellerRoutes); // Add seller routes

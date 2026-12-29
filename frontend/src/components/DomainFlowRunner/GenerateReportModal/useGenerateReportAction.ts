@@ -2,6 +2,7 @@ import { Flow } from "@/types/flow-types";
 import { ApiData, SessionCache } from "@/types/session-types";
 import { useGenerateReportMutation, useLazyGetTransactionDataQuery } from "@store/api";
 import { TRACKED_TAGS } from "@components/DomainFlowRunner/constants";
+import { isGcrFlow } from "@components/DomainFlowRunner/utils/gcr-flows";
 import type {
     FlowCategorySummary,
     FlowSummary,
@@ -64,7 +65,10 @@ export const useGenerateReportAction = () => {
 
             const flowSummary: FlowSummary = {};
             for (const tag of TRACKED_TAGS) {
-                const flowsWithTag = flows.filter((f) => f.tags?.includes(tag));
+                const flowsWithTag = flows.filter(
+                    // these numbers count the domain's flows
+                    (f) => !isGcrFlow(f) && f.tags?.includes(tag)
+                );
                 if (flowsWithTag.length === 0) continue;
                 const completedWithTag = flowsWithTag.filter(
                     (f) =>

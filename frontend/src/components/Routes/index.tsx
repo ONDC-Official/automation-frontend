@@ -16,7 +16,6 @@ import McpSessionPage from "@pages/mcp-session";
 import TrackPage from "@pages/track";
 import NotFoundPage from "@components/NotFound";
 import ScenarioPage from "@pages/scenario";
-import GcrCompliancePage from "@pages/gcr-compliance";
 import GcrReportPage from "@pages/gcr-compliance/ReportPage";
 import HomePage from "@pages/home";
 import SupportPage from "@pages/support";
@@ -57,7 +56,7 @@ const Routes = () => (
             unguarded like FLOW_TESTING, because the token in the link is what
             authorises the reader against their own engine, not against us. */}
         <Route path={ROUTES.MCP_SESSION} element={page(<McpSessionPage />)} />
-        <Route path={ROUTES.GCR_COMPLIANCE} element={page(<GcrCompliancePage />)} />
+        <Route path={ROUTES.GCR_COMPLIANCE} element={<Navigate to={ROUTES.SCENARIO} replace />} />
         {/* Public verify link for a stored GCR compliance report: no login needed. */}
         <Route path={ROUTES.GCR_REPORT} element={page(<GcrReportPage />)} />
         {/* Public live ride map. Reached only by the link the provider puts in

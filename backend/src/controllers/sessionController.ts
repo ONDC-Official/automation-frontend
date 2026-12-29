@@ -11,6 +11,7 @@ import {
 	updateSessionService,
 	setMockSession,
 } from "../services/sessionService";
+import { gcrUnavailableReason } from "../services/gcrService";
 import {
 	OrganisationNotAllowedError,
 	resolveSessionOwner,
@@ -130,7 +131,11 @@ export const getSession = async (req: Request, res: Response) => {
 
 	try {
 		const sessionData = await getSessionService(sessionId);
-		res.status(200).send(sessionData);
+		const gcrUnavailable = await gcrUnavailableReason(sessionData, getLoggerMeta(req));
+		res.status(200).send({
+			...sessionData,
+			...(gcrUnavailable ? { gcrUnavailable } : {}),
+		});
 	} catch (error: any) {
 		logger.error("Error fetching session", getLoggerMeta(req), error);
 		res

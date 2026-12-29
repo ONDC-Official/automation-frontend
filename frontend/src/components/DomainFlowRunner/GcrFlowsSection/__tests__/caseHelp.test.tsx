@@ -1,10 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CaseHelp } from "@pages/gcr-compliance/CaseHelp";
-import { caseKey, requirementsFor } from "@pages/gcr-compliance/requirements";
-import type { IGcrCase, IGcrIdentity } from "@store/api";
+import { CaseHelp } from "@components/DomainFlowRunner/GcrFlowsSection/CaseHelp";
+import {
+    caseKey,
+    requirementsFor,
+} from "@components/DomainFlowRunner/GcrFlowsSection/requirements";
+import type { Flow, IGcrFlowData } from "@/types/flow-types";
 
-const IDENTITY: IGcrIdentity = {
+const GCR: IGcrFlowData = {
+    role: "seller",
     gcrSubscriberId: "gcr.example",
     gcrUrl: "https://gcr.example/buyer",
     testBuyerId: "gcr-test-buyer.gcr.example",
@@ -13,15 +17,6 @@ const IDENTITY: IGcrIdentity = {
 
 const SELLER = ["S01", "S02", "S03", "S04", "S05", "S06", "S07", "S08", "S09"];
 const BUYER = ["B01", "B02", "B03", "B04", "B06", "B07", "B08A", "B08B", "B09", "B10"];
-
-const gcrCase = (flowId: string, caseId: string): IGcrCase => ({
-    flowId,
-    caseId,
-    title: "Buyer-specific catalogue to GCR",
-    description: "The seller app sends a second catalogue.",
-    order: 2,
-    mandatory: true,
-});
 
 describe("requirementsFor", () => {
     it("reads the case from the flow ID", () => {
@@ -32,22 +27,25 @@ describe("requirementsFor", () => {
         ...SELLER.map((k) => [k, "seller" as const] as const),
         ...BUYER.map((k) => [k, "buyer" as const] as const),
     ])("has a sequence and checks for %s", (key, role) => {
-        const requirements = requirementsFor(`GCR_${key}_X`, role, IDENTITY);
+        const requirements = requirementsFor(`GCR_${key}_X`, { ...GCR, role });
         expect(requirements?.sequence.length).toBeGreaterThan(0);
         expect(requirements?.checks.length).toBeGreaterThan(0);
     });
 
     it("uses the session's own IDs and pull URL", () => {
-        expect(requirementsFor("GCR_S02_X", "seller", IDENTITY)?.checks.join(" ")).toContain(
+        expect(requirementsFor("GCR_S02_X", GCR)?.checks.join(" ")).toContain(
             "gcr-test-buyer.gcr.example"
         );
-        expect(requirementsFor("GCR_S03_X", "seller", IDENTITY)?.sequence[0]).toContain(
-            IDENTITY.pullUrl
-        );
+        expect(requirementsFor("GCR_S03_X", GCR)?.sequence[0]).toContain(GCR.pullUrl);
+    });
+
+    it("does not ask for a pull request in testing mode", () => {
+        const s3 = requirementsFor("GCR_S03_X", { ...GCR, testing: true });
+        expect([...s3!.sequence, ...s3!.checks].join(" ")).not.toMatch(/POST|Authorization/);
     });
 
     it("has nothing for an unknown case", () => {
-        expect(requirementsFor("GCR_S99_X", "seller", IDENTITY)).toBeNull();
+        expect(requirementsFor("GCR_S99_X", GCR)).toBeNull();
     });
 });
 
@@ -57,15 +55,14 @@ describe("CaseHelp", () => {
         render(
             <div onClick={onRowClick}>
                 <CaseHelp
-                    gcrCase={gcrCase("GCR_S02_BUYER_SPECIFIC_CATALOG", "S2")}
-                    role="seller"
-                    identity={IDENTITY}
-                    result={{
-                        flowId: "GCR_S02_BUYER_SPECIFIC_CATALOG",
-                        caseId: "S2",
-                        status: "FAIL",
-                        failed: ["on_search: context.bap_id is the GCR"],
-                    }}
+                    flow={
+                        {
+                            id: "GCR_S02_BUYER_SPECIFIC_CATALOG",
+                            title: "S2 · Buyer-specific catalogue to GCR",
+                            description: "The seller app sends a second catalogue.",
+                            meta: { case: "S2", gcr: GCR },
+                        } as Flow
+                    }
                 />
             </div>
         );
@@ -76,7 +73,6 @@ describe("CaseHelp", () => {
         expect(screen.getByText("S2 · Buyer-specific catalogue to GCR")).toBeInTheDocument();
         expect(screen.getByText("Passes when")).toBeInTheDocument();
         expect(screen.getAllByText("gcr-test-buyer.gcr.example").length).toBeGreaterThan(0);
-        expect(screen.getByText("on_search: context.bap_id is the GCR")).toBeInTheDocument();
         expect(onRowClick).not.toHaveBeenCalled();
     });
 });

@@ -59,6 +59,8 @@ export interface SessionCache {
     sessionDifficulty: SessionDifficulty;
     flowConfigs: Record<string, Flow>;
     activeFlow: null | string;
+    /** Why a retail session has no GCR compliance cases. */
+    gcrUnavailable?: string;
     formSubmissions?: Record<
         string,
         {

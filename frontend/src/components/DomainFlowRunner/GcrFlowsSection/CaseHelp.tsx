@@ -7,9 +7,11 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@components/Shadcn/Dialog";
-import type { GcrRole, IGcrCase, IGcrCaseResult, IGcrIdentity } from "@store/api";
-import { caseTitle } from "@pages/gcr-compliance/helpers";
-import { commonRequirements, requirementsFor } from "@pages/gcr-compliance/requirements";
+import type { Flow } from "@/types/flow-types";
+import {
+    commonRequirements,
+    requirementsFor,
+} from "@components/DomainFlowRunner/GcrFlowsSection/requirements";
 
 /** Renders `code` spans of a requirement line. */
 const Line = ({ text }: { text: string }) => (
@@ -55,18 +57,11 @@ const Section = ({
     );
 };
 
-interface ICaseHelpProps {
-    gcrCase: IGcrCase;
-    role: GcrRole;
-    identity: IGcrIdentity;
-    /** The case's result in the last evaluation, if any. */
-    result?: IGcrCaseResult;
-}
-
 /** The "?" next to a case: opens the exact checks the case must pass. */
-export const CaseHelp = ({ gcrCase, role, identity, result }: ICaseHelpProps) => {
+export const CaseHelp = ({ flow }: { flow: Flow }) => {
     const [open, setOpen] = useState(false);
-    const requirements = requirementsFor(gcrCase.flowId, role, identity);
+    const gcr = flow.meta?.gcr;
+    const requirements = gcr && requirementsFor(flow.id, gcr);
     if (!requirements) return null;
 
     return (
@@ -74,7 +69,7 @@ export const CaseHelp = ({ gcrCase, role, identity, result }: ICaseHelpProps) =>
         <span onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center">
             <button
                 type="button"
-                aria-label={`What ${gcrCase.caseId} needs to pass`}
+                aria-label={`What ${flow.meta?.case ?? flow.id} needs to pass`}
                 title="What this case needs to pass"
                 onClick={() => setOpen(true)}
                 className="rounded-full text-text-secondary hover:text-brand-normal focus-visible:outline-2 focus-visible:outline-brand-normal"
@@ -84,27 +79,13 @@ export const CaseHelp = ({ gcrCase, role, identity, result }: ICaseHelpProps) =>
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
                     <DialogHeader>
-                        <DialogTitle>{caseTitle(gcrCase)}</DialogTitle>
-                        <DialogDescription>{gcrCase.description}</DialogDescription>
+                        <DialogTitle>{flow.title ?? flow.id}</DialogTitle>
+                        <DialogDescription>{flow.description}</DialogDescription>
                     </DialogHeader>
                     <div className="flex flex-col gap-4">
                         <Section title="Sequence" lines={requirements.sequence} ordered />
                         <Section title="Passes when" lines={requirements.checks} />
-                        <Section title="In every case" lines={commonRequirements(role)} />
-                        {result?.status === "FAIL" ? (
-                            <section className="rounded-lg border border-error-normal/40 p-3">
-                                <h3 className="mb-1 text-body-2 font-bold text-error-normal">
-                                    Failed in the last evaluation
-                                </h3>
-                                <ul className="flex list-disc flex-col gap-1 pl-5 text-body-2 text-text-secondary">
-                                    {result.failed.map((line) => (
-                                        <li key={line} className="break-words">
-                                            {line}
-                                        </li>
-                                    ))}
-                                </ul>
-                            </section>
-                        ) : null}
+                        <Section title="In every case" lines={commonRequirements(gcr.role)} />
                     </div>
                 </DialogContent>
             </Dialog>

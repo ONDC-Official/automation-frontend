@@ -19,6 +19,29 @@ export interface Flow {
     extraSequence: SequenceStep[];
     metadata?: MetadataField[];
     tags?: [string];
+    /** GCR compliance cases only. */
+    meta?: IGcrFlowMeta;
+}
+
+export interface IGcrFlowMeta {
+    order?: number;
+    /** Number in the test-case sheet, e.g. "S1". */
+    case?: string;
+    title?: string;
+    /** "NP_PULL": the app's pull request sends the first call. */
+    trigger?: string;
+    gcr?: IGcrFlowData;
+}
+
+/** Mirrors GcrFlowData in backend/src/interfaces/newSessionData.ts. */
+export interface IGcrFlowData {
+    role: "seller" | "buyer";
+    gcrSubscriberId: string;
+    gcrUrl: string;
+    pullUrl?: string;
+    testBuyerId: string;
+    /** https://testing: the workbench plays the app too. */
+    testing?: boolean;
 }
 
 export interface MetadataField {

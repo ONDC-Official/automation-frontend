@@ -1,7 +1,8 @@
 // FILE: uiController.ts
 import { Request, Response } from "express";
 import { fetchConfigService } from "../services/flowService";
-import { updateFlowService } from "../services/sessionService";
+import { getSessionService, updateFlowService } from "../services/sessionService";
+import { gcrReportInput } from "../services/gcrService";
 import axios from "../utils/axios";
 import { TriggerInput } from "../interfaces/triggerData";
 import { ACK, NACK, ERROR } from "../constants/response";
@@ -45,9 +46,13 @@ export const generateReport = async (
 		if (userId) {
 			reportParams.user_id = userId;
 		}
+		// The report service also checks the GCR cases that were run in the session. A session
+		// that has expired has none to check.
+		const session = await getSessionService(sessionId).catch(() => undefined);
+		const gcr = session && gcrReportInput(session);
 		const response = await axios.post(
 			`${process.env.REPORTING_SERVICE}/generate-report`,
-			body,
+			gcr ? { ...body, gcr } : body,
 			{
 				params: reportParams,
 				headers: {

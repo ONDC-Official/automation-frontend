@@ -73,7 +73,6 @@ const buildPathCard: IPathCard = {
         { label: "Set up your environment", href: ROUTES.DEVELOPER_GUIDE_GETTING_STARTED },
         { label: "Choose a domain", href: ROUTES.DEVELOPER_GUIDE_DOMAINS },
         { label: "Run your first scenario", href: ROUTES.SCENARIO },
-        { label: "Check GCR compliance", href: ROUTES.GCR_COMPLIANCE },
         {
             label: "View past session reports",
             href: ROUTES.PROFILE_HISTORY,

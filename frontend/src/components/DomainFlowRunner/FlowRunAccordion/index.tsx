@@ -43,6 +43,8 @@ function normalizeServerActiveFlow(activeFlow: string | null | undefined): strin
     return activeFlow;
 }
 
+const ANALYTICS_CATEGORY = "SCENARIO_TESTING-FLOWS";
+
 export function FlowRunAccordion({
     flow,
     activeFlow,
@@ -55,9 +57,10 @@ export function FlowRunAccordion({
     onFlowClearSettled,
     shouldForceFreshStart,
     onFreshStartConsumed,
-    analyticsCategory = "SCENARIO_TESTING-FLOWS",
     titleBadge,
-    startHint,
+    waitingHint,
+    onPercentChange,
+    confirmStart,
 }: IFlowRunAccordionProps) {
     const [inputPopUp, setInputPopUp] = useState(false);
     const [isOpen, setIsOpen] = useState(false);
@@ -227,6 +230,11 @@ export function FlowRunAccordion({
         return () => document.removeEventListener("visibilitychange", onVisible);
     }, [activeFlow, flow.id, sessionCache, getCurrentState]);
 
+    const flowPercent = getPercent(mappedFlow);
+    useEffect(() => {
+        onPercentChange?.(flow.id, flowPercent);
+    }, [flow.id, flowPercent, onPercentChange]);
+
     useEffect(() => {
         if (contentRef.current) {
             setMaxHeight(isOpen ? `${contentRef.current.scrollHeight}px` : "0px");
@@ -243,7 +251,7 @@ export function FlowRunAccordion({
                 inputs: formData.formData,
             });
             setInputPopUp(false);
-            toast.success("Flow started successfully");
+            if (!waitingHint) toast.success("Flow started successfully");
         } catch (e) {
             toast.error("Error while submitting form");
             setInputPopUp(false);
@@ -336,6 +344,7 @@ export function FlowRunAccordion({
         if (isBusy || lifecycleInFlight) return;
         setIsBusy(true);
         try {
+            if (confirmStart && !(await confirmStart())) return;
             void addFlowToSessionInDB({
                 sessionId,
                 flow: {
@@ -344,7 +353,7 @@ export function FlowRunAccordion({
                 },
             });
             trackEvent({
-                category: analyticsCategory,
+                category: ANALYTICS_CATEGORY,
                 action: `Started a flow: ${flow.id}`,
             });
             await startFlow();
@@ -366,7 +375,7 @@ export function FlowRunAccordion({
 
         try {
             trackEvent({
-                category: analyticsCategory,
+                category: ANALYTICS_CATEGORY,
                 action: `Stopped a flow: ${flow.id}`,
             });
             // Persist stop before enabling Clear so a concurrent clearFlow write
@@ -392,7 +401,7 @@ export function FlowRunAccordion({
         isClearingRef.current = true;
         try {
             trackEvent({
-                category: analyticsCategory,
+                category: ANALYTICS_CATEGORY,
                 action: `Cleared a flow: ${flow.id}`,
             });
             setMappedFlow({
@@ -547,7 +556,6 @@ export function FlowRunAccordion({
     }
 
     const isActiveFlow = activeFlow === flow.id;
-    const flowPercent = getPercent(mappedFlow);
     const flowTitle = flow.title || flow.id.split("_").join(" ");
 
     return (
@@ -590,7 +598,6 @@ export function FlowRunAccordion({
                                         activeFlow={activeFlow}
                                         flowId={flow.id}
                                         isBusy={isBusy}
-                                        hideStart={Boolean(startHint)}
                                         hasSequence={Boolean(
                                             mappedFlow?.sequence && mappedFlow.sequence.length > 0
                                         )}
@@ -604,7 +611,7 @@ export function FlowRunAccordion({
                                         onClear={handleClearClick}
                                         onDownload={async (e) => {
                                             trackEvent({
-                                                category: analyticsCategory,
+                                                category: ANALYTICS_CATEGORY,
                                                 action: `Download logs for flow: ${flow.id}`,
                                             });
                                             e.stopPropagation();
@@ -616,8 +623,13 @@ export function FlowRunAccordion({
                             }
                         />
                     </div>
-                    {startHint ? (
-                        <p className="mt-2 text-body-2 text-text-secondary">{startHint}</p>
+                    {waitingHint && isActiveFlow && !flowMapEntry && !inputPopUp ? (
+                        <p
+                            className="mt-2 text-body-2 text-text-secondary"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            {waitingHint}
+                        </p>
                     ) : null}
                 </div>
 
@@ -655,7 +667,6 @@ function AccordionButtons({
     activeFlow,
     flowId,
     isBusy,
-    hideStart = false,
     hasSequence,
     isMappedFlowPollActive,
     onStart,
@@ -667,7 +678,6 @@ function AccordionButtons({
     activeFlow: string | null;
     flowId: string;
     isBusy: boolean;
-    hideStart?: boolean;
     hasSequence: boolean;
     isMappedFlowPollActive: boolean;
     onStart: (e: React.MouseEvent<HTMLButtonElement>) => void | Promise<void>;
@@ -678,7 +688,7 @@ function AccordionButtons({
 }) {
     return (
         <div className="flex items-center gap-2">
-            {!activeFlow && !hideStart ? (
+            {!activeFlow ? (
                 <FlowActionButton
                     label="Start flow"
                     variant="play"
