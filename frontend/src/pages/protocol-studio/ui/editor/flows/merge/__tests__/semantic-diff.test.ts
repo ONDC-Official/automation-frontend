@@ -197,3 +197,195 @@ describe("diffSteps", () => {
         expect(hasSemanticChange(diff)).toBe(true);
     });
 });
+
+describe("diffSteps — AST-level code diff", () => {
+    it("catches a logic change buried in a NESTED branch as a conflict", () => {
+        // The changed statement (`out.code = …`) sits inside two levels of `if`,
+        // so a top-level-only reducer would miss it. The AST walk reaches it.
+        const before: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  const out = {};\n" +
+                "  if (payload.context) {\n" +
+                "    if (payload.context.action === 'select') {\n" +
+                "      out.code = 'OK';\n" +
+                "    }\n" +
+                "  }\n" +
+                "  return out;\n" +
+                "}",
+        };
+        const after: StepDefinition = {
+            generate: before.generate!.replace("out.code = 'OK'", "out.code = 'BAD'"),
+        };
+
+        const diff = diffSteps(before, after);
+
+        expect(hasConflict(diff)).toBe(true);
+        const stmt = diff.deltas.find((d) => d.kind === "statement");
+        expect(stmt).toMatchObject({
+            scope: "generate",
+            kind: "statement",
+            element: "out.code",
+            change: "changed",
+            classification: "intent-conflict",
+        });
+    });
+
+    it("reads a reformat-only change (spacing, quotes, parens) as no-change", () => {
+        const before: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  if (payload.context.action === 'select') {\n" +
+                "    return { ok: true };\n" +
+                "  }\n" +
+                "  return { ok: false };\n" +
+                "}",
+        };
+        const after: StepDefinition = {
+            // Same meaning: extra spaces, double quotes, redundant parens.
+            generate:
+                "function generate(payload){\n" +
+                '    if ((payload.context.action === "select")) {\n' +
+                "        return ({ ok: true });\n" +
+                "    }\n" +
+                "    return {ok: false};\n" +
+                "}",
+        };
+
+        const diff = diffSteps(before, after);
+
+        expect(hasSemanticChange(diff)).toBe(false);
+        expect(diff.summary.intentConflict).toBe(0);
+        expect(diff.summary.additiveSafe).toBe(0);
+    });
+
+    it("reads reordered independent statements inside the body as no-change", () => {
+        const before: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  const a = payload.context.action;\n" +
+                "  const b = payload.message.order.id;\n" +
+                "  return { a, b };\n" +
+                "}",
+        };
+        const after: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  const b = payload.message.order.id;\n" +
+                "  const a = payload.context.action;\n" +
+                "  return { a, b };\n" +
+                "}",
+        };
+
+        const diff = diffSteps(before, after);
+
+        expect(hasSemanticChange(diff)).toBe(false);
+        expect(diff.deltas.every((d) => d.classification === "no-change")).toBe(true);
+    });
+
+    it("reads an added independent statement as additive-safe", () => {
+        const before: StepDefinition = {
+            generate:
+                "function generate(payload) {\n  const id = payload.message.order.id;\n  return { id };\n}",
+        };
+        const after: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  const id = payload.message.order.id;\n" +
+                "  const action = payload.context.action;\n" +
+                "  return { id };\n" +
+                "}",
+        };
+
+        const diff = diffSteps(before, after);
+
+        expect(diff.summary.intentConflict).toBe(0);
+        const added = diff.deltas.find((d) => d.change === "added" && d.kind === "statement");
+        expect(added).toMatchObject({ classification: "additive-safe" });
+    });
+
+    it("reads an added branch as additive-safe", () => {
+        const before: StepDefinition = {
+            generate: "function generate(payload) {\n  return { ok: true };\n}",
+        };
+        const after: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  if (payload.flag) {\n" +
+                "    logSomething();\n" +
+                "  }\n" +
+                "  return { ok: true };\n" +
+                "}",
+        };
+
+        const diff = diffSteps(before, after);
+
+        const condition = diff.deltas.find((d) => d.kind === "condition");
+        expect(condition).toMatchObject({ change: "added", classification: "additive-safe" });
+        expect(hasConflict(diff)).toBe(false);
+    });
+
+    it("flags a changed return value as an intent-conflict at depth", () => {
+        const before: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  if (payload.flag) {\n" +
+                "    return { status: 'OK' };\n" +
+                "  }\n" +
+                "  return { status: 'NONE' };\n" +
+                "}",
+        };
+        const after: StepDefinition = {
+            generate: before.generate!.replace("'OK'", "'BAD'"),
+        };
+
+        const diff = diffSteps(before, after);
+
+        expect(diff.summary.intentConflict).toBe(1);
+        expect(diff.deltas[0]).toMatchObject({
+            scope: "generate",
+            kind: "return",
+            change: "changed",
+            classification: "intent-conflict",
+        });
+    });
+
+    it("compares TypeScript bodies and ignores type-only assertions", () => {
+        const before: StepDefinition = {
+            generate:
+                "function generate(payload) {\n" +
+                "  const id = payload.message.order.id as string;\n" +
+                "  return { id };\n" +
+                "}",
+        };
+        const after: StepDefinition = {
+            // The `as` type assertion is runtime-equivalent → no semantic change.
+            generate:
+                "function generate(payload) {\n" +
+                "  const id = payload.message.order.id;\n" +
+                "  return { id };\n" +
+                "}",
+        };
+
+        const diff = diffSteps(before, after);
+
+        expect(hasSemanticChange(diff)).toBe(false);
+    });
+
+    it("degrades gracefully when a body cannot be parsed (no throw, falls back)", () => {
+        const before: StepDefinition = {
+            generate: "function generate(payload) {\n  return { ok: true };\n}",
+        };
+        const after: StepDefinition = {
+            // Deliberately broken syntax — the AST parse fails, the heuristic runs.
+            generate: "function generate(payload) {\n  return { ok: @@@ ;;; )(\n}",
+        };
+
+        let diff!: ReturnType<typeof diffSteps>;
+        expect(() => {
+            diff = diffSteps(before, after);
+        }).not.toThrow();
+        // The two bodies differ, so the fallback still surfaces a difference.
+        expect(diff.deltas.length).toBeGreaterThan(0);
+    });
+});
