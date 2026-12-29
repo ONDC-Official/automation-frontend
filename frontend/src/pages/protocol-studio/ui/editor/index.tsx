@@ -1398,6 +1398,21 @@ const StudioEditorContent = ({
         setOverlaidFlowKeys(new Set<string>());
     }, []);
 
+    /**
+     * R4 — the native pairwise merge activation. The Merge gesture (next to
+     * Group in the node menu) sets this to the two same-role nodes being
+     * reviewed; it is the SEAM R5 renders the two-way diff panel from and R6
+     * applies (folding the pair into one new merged block). Separate from the
+     * dormant flow-overlay plumbing above. Cleared on cancel.
+     */
+    const [pairwiseMerge, setPairwiseMerge] = useState<{ aId: string; bId: string } | null>(null);
+    const cancelPairwiseMerge = useCallback(() => setPairwiseMerge(null), []);
+    // R5 replaces this — a readable label for a node in the placeholder below.
+    const nodeApiLabel = useCallback(
+        (id: string) => graphRef.current.nodes.find((n) => n.id === id)?.api ?? id,
+        [graphRef]
+    );
+
     const tidy = useCallback(() => {
         const current = graphRef.current;
         const positions = tidyLayout(current);
@@ -1446,6 +1461,13 @@ const StudioEditorContent = ({
               addNode,
               addGroup,
               openGroupDialog: (preselected) => setGroupDialog({ open: true, preselected }),
+              // R4: open the native pairwise merge review on the two same-role
+              // nodes (menu-content gates eligibility via getMergePair). Opens
+              // the review only — R5 renders it, R6 applies.
+              beginPairwiseMerge: (aId, bId) => {
+                  setPairwiseMerge({ aId, bId });
+                  closeMenu();
+              },
               // R2: inserting a published flow always appends it disjoint — no
               // choice dialog. (Merge is a separate, dormant activation.)
               insertFlow: insertFlowDisjoint,
@@ -2197,6 +2219,44 @@ const StudioEditorContent = ({
                 isError={published.isError}
                 onRetry={published.refetch}
             />
+
+            {/*
+             * R5 replaces this placeholder. R4 only OPENS the native pairwise
+             * merge review; this is the minimal activation surface it lands on
+             * (so the new state is referenced and the gesture is visibly live)
+             * until R5 builds the real two-way diff panel and R6 applies.
+             * Themed from --studio-* tokens only.
+             */}
+            {pairwiseMerge && stage === "protocol" ? (
+                <div
+                    className="studio-glass"
+                    role="dialog"
+                    aria-label="Merge nodes"
+                    style={{
+                        position: "absolute",
+                        zIndex: 40,
+                        top: "calc(var(--studio-header-h) + var(--studio-gap) * 2)",
+                        left: "50%",
+                        transform: "translateX(-50%)",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "8px 8px 8px 12px",
+                        borderRadius: "12px",
+                        fontSize: "12px",
+                        color: "var(--studio-text)",
+                    }}
+                >
+                    <span>
+                        Merge <strong>{nodeApiLabel(pairwiseMerge.aId)}</strong>
+                        {" ↔ "}
+                        <strong>{nodeApiLabel(pairwiseMerge.bId)}</strong>
+                    </span>
+                    <button type="button" className="studio-key" onClick={cancelPairwiseMerge}>
+                        Cancel
+                    </button>
+                </div>
+            ) : null}
 
             {menu && menuContent && stage === "protocol" ? (
                 <GraphMenu
