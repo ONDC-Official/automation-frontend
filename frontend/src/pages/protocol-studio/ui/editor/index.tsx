@@ -45,6 +45,7 @@ import {
 
 import { useDragResize } from "@pages/protocol-studio/hooks/use-drag-resize";
 import { useFullscreen } from "@pages/protocol-studio/hooks/use-fullscreen";
+import { useMergeSession } from "@pages/protocol-studio/hooks/use-merge-session";
 import { usePublishedFlows } from "@pages/protocol-studio/hooks/use-published-flows";
 import { useHelpersTypeScript } from "@pages/protocol-studio/hooks/use-helpers-typescript";
 import { useSettledValue } from "@pages/protocol-studio/hooks/use-settled-value";
@@ -79,6 +80,8 @@ import { BottomDock } from "@pages/protocol-studio/ui/editor/dock";
 import { EditorCanvas } from "@pages/protocol-studio/ui/editor/editor-canvas";
 import { ExplorerCard } from "@pages/protocol-studio/ui/editor/explorer";
 import { decodeHelpers } from "@pages/protocol-studio/ui/editor/flows/action-files";
+import { proposeMatches } from "@pages/protocol-studio/ui/editor/flows/merge/matcher";
+import { normaliseFlow } from "@pages/protocol-studio/ui/editor/flows/merge/normalise";
 import { toGraphFragment } from "@pages/protocol-studio/ui/editor/flows/published-flow";
 import {
     createGroupNode,
@@ -106,6 +109,7 @@ import {
 } from "@pages/protocol-studio/ui/editor/graph/flatten";
 import { GraphMenu } from "@pages/protocol-studio/ui/editor/graph/graph-menu";
 import { InsertFlowChoiceDialog } from "@pages/protocol-studio/ui/editor/graph/insert-flow-choice-dialog";
+import { MergePanel } from "@pages/protocol-studio/ui/editor/graph/merge-panel";
 import {
     BP,
     buildGraph,
@@ -1338,13 +1342,30 @@ const StudioEditorContent = ({
      * appending the flow. A stub for now — it only records the request so the
      * choice is observable; the merge session and diff panel land in T4/T6.
      */
+    // T6 — the merge review session + its diff panel. The session state lives
+    // here (on the editor), not inside the panel, so the panel can minimise and
+    // restore without losing a single decision.
+    const mergeSession = useMergeSession();
+    const { setProposal: setMergeProposal } = mergeSession;
+    const [mergeActive, setMergeActive] = useState(false);
+
     const beginMerge = useCallback(
         (flow: PublishedFlow, _at: XYPosition) => {
-            // TODO(T4/T6): open the merge session (flows/merge: normalise +
-            // semantic-diff) and the diff panel, anchored at `_at`.
-            log("info", `Review & merge requested · ${flow.title} (T4/T6: not yet wired)`);
+            // Build the proposal over the CURRENT graph: normalise the inserted
+            // flow, then line its nodes up against the nodes already on the graph.
+            const normalised = normaliseFlow(flow);
+            const proposal = proposeMatches(normalised, graphRef.current.nodes);
+            setMergeProposal(proposal);
+            setMergeActive(true);
+            log(
+                "info",
+                `Review & merge · ${flow.title} · ${proposal.nodes.length} ${proposal.nodes.length === 1 ? "node" : "nodes"} to review`
+            );
+            // NOTE: accepting a node here only records the reviewer's decision in
+            // the session (what the panel shows). Writing the accepted value into
+            // the graph is T7 — see the accept seam where <MergePanel> is wired.
         },
-        [log]
+        [graphRef, setMergeProposal, log]
     );
 
     // Picking a published flow asks how it should join the graph (merge vs
@@ -2081,6 +2102,23 @@ const StudioEditorContent = ({
                     domain={config.meta.domain}
                     version={config.meta.version}
                     lastSaved={run.lastSaved}
+                />
+            ) : null}
+
+            {mergeActive && stage === "protocol" ? (
+                <MergePanel
+                    session={mergeSession.session}
+                    // The panel PRESENTS and the human decides; these callbacks
+                    // only record the decision in the session.
+                    onAccept={(nodeId) => {
+                        // TODO(T7): apply accepted change via graph actions
+                        // (editActions). Accept here updates the session/panel
+                        // only — writing the value into the graph is T7.
+                        mergeSession.accept(nodeId);
+                    }}
+                    onReject={mergeSession.reject}
+                    onDefer={mergeSession.defer}
+                    onClose={() => setMergeActive(false)}
                 />
             ) : null}
 
