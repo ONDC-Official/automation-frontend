@@ -81,6 +81,7 @@ import { EditorCanvas } from "@pages/protocol-studio/ui/editor/editor-canvas";
 import { ExplorerCard } from "@pages/protocol-studio/ui/editor/explorer";
 import { decodeHelpers } from "@pages/protocol-studio/ui/editor/flows/action-files";
 import { applyAcceptedNode } from "@pages/protocol-studio/ui/editor/flows/merge/apply";
+import { planPairwiseMerge } from "@pages/protocol-studio/ui/editor/flows/merge/merge-apply";
 import {
     copyKeptChangeAcrossVariants,
     spawnDeferredDecision,
@@ -1411,19 +1412,62 @@ const StudioEditorContent = ({
      */
     const [pairwiseMerge, setPairwiseMerge] = useState<{ aId: string; bId: string } | null>(null);
     const cancelPairwiseMerge = useCallback(() => setPairwiseMerge(null), []);
-    // R6 replaces this onApply — the stub only logs the resolved merge and closes
-    // the panel. R6 folds the pair into one new merged block and rewires edges
-    // (decision D1); R5 does NOT mutate the graph.
+    /**
+     * R6 — fold the resolved pairwise merge into the graph (decision D1): the two
+     * originals become ONE NEW merged block that replaces both, with every edge
+     * that touched either re-pointed at the new node. The {@link planPairwiseMerge}
+     * planner is pure; the apply goes ONLY through {@link StudioGraphActions}, so
+     * undo/history stay coherent.
+     *
+     * Sequence: ONE `addFragment` adds the merged node + rewired edges while A and
+     * B still exist (so the rewired edges' neighbours resolve); then, for every
+     * OTHER node whose `responseFor` / `repeat.resetOn` named A or B, an
+     * `updateNode` re-points that pointer at the new node — so when `removeNodes`
+     * runs its `repointAll(…, null)` there is nothing left naming the pair to
+     * null (that gap would silently drop a link, e.g. a later action that resets
+     * on one of the two merged callbacks); finally `removeNodes([a, b])` cascades
+     * the pair's now-stale edges. Undo backs it out step by step (addFragment +
+     * one update per re-pointed field + removeNodes); there is no batch primitive
+     * and multi-step undo is accepted (round-1 decision). HUMAN-DRIVEN: nothing
+     * re-decides here — only the reviewer's resolved `result` is applied.
+     */
     const applyPairwiseMerge = useCallback(
         (result: PairwiseMergeResult) => {
+            const { newNode, edges, removeIds, repoint } = planPairwiseMerge(
+                graphRef.current,
+                result
+            );
+            // Add the merged node + its rewired edges first (A and B still present,
+            // so no wire dangles).
+            actions.addFragment({ nodes: [newNode], edges });
+            // Re-point identity-pointers (responseFor / repeat.resetOn) that named
+            // a merged original at the new node BEFORE the remove, so removeNodes
+            // nulls nothing. `updateNode`'s patch is shallow-merged, so `resetOn`
+            // (nested in `repeat`) is re-pointed by passing the whole `repeat`.
+            for (const { nodeId, field } of repoint) {
+                if (field === "responseFor") {
+                    actions.updateNode(nodeId, { responseFor: newNode.id });
+                    continue;
+                }
+                const node = graphRef.current.nodes.find((n) => n.id === nodeId);
+                if (node?.repeat) {
+                    actions.updateNode(nodeId, {
+                        repeat: { ...node.repeat, resetOn: newNode.id },
+                    });
+                }
+            }
+            // Drop the pair — removeNodes cascades their old edges, leaving only
+            // the rewired ones on the new node.
+            actions.removeNodes(removeIds);
             log(
                 "info",
-                `Pairwise merge resolved: ${result.aId} ↔ ${result.bId} ` +
-                    `(${Object.keys(result.merged).length} merged fields) — graph apply lands in R6`
+                `Merged ${result.aId} ↔ ${result.bId} into ${newNode.id} ` +
+                    `(${edges.length} edge${edges.length === 1 ? "" : "s"} rewired` +
+                    `${repoint.length > 0 ? `, ${repoint.length} pointer${repoint.length === 1 ? "" : "s"} re-pointed` : ""})`
             );
             setPairwiseMerge(null);
         },
-        [log]
+        [actions, graphRef, log]
     );
 
     const tidy = useCallback(() => {
