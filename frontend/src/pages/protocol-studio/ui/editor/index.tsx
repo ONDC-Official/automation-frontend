@@ -80,6 +80,7 @@ import { BottomDock } from "@pages/protocol-studio/ui/editor/dock";
 import { EditorCanvas } from "@pages/protocol-studio/ui/editor/editor-canvas";
 import { ExplorerCard } from "@pages/protocol-studio/ui/editor/explorer";
 import { decodeHelpers } from "@pages/protocol-studio/ui/editor/flows/action-files";
+import { applyAcceptedNode } from "@pages/protocol-studio/ui/editor/flows/merge/apply";
 import { proposeMatches } from "@pages/protocol-studio/ui/editor/flows/merge/matcher";
 import { normaliseFlow } from "@pages/protocol-studio/ui/editor/flows/merge/normalise";
 import { toGraphFragment } from "@pages/protocol-studio/ui/editor/flows/published-flow";
@@ -2111,9 +2112,15 @@ const StudioEditorContent = ({
                     // The panel PRESENTS and the human decides; these callbacks
                     // only record the decision in the session.
                     onAccept={(nodeId) => {
-                        // TODO(T7): apply accepted change via graph actions
-                        // (editActions). Accept here updates the session/panel
-                        // only — writing the value into the graph is T7.
+                        // T7 — apply the accepted change to the graph, then
+                        // record the decision. The write goes through the
+                        // editor's own graph actions (editActions) so it is a
+                        // normal, undoable, editable edit; `accept` then marks
+                        // the node dirty for the final compile (T10).
+                        const node = mergeSession.session.nodes.find(
+                            (n) => n.proposal.incoming.node.id === nodeId
+                        );
+                        if (node) applyAcceptedNode(node, editActions);
                         mergeSession.accept(nodeId);
                     }}
                     onReject={mergeSession.reject}
