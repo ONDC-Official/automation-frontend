@@ -114,6 +114,7 @@ import {
 } from "@pages/protocol-studio/ui/editor/graph/flatten";
 import { GraphMenu } from "@pages/protocol-studio/ui/editor/graph/graph-menu";
 import { InsertFlowChoiceDialog } from "@pages/protocol-studio/ui/editor/graph/insert-flow-choice-dialog";
+import { MergeMode } from "@pages/protocol-studio/ui/editor/graph/merge-mode";
 import { MergePanel } from "@pages/protocol-studio/ui/editor/graph/merge-panel";
 import {
     BP,
@@ -1353,6 +1354,12 @@ const StudioEditorContent = ({
     const mergeSession = useMergeSession();
     const { setProposal: setMergeProposal } = mergeSession;
     const [mergeActive, setMergeActive] = useState(false);
+    // T9 — which published flows have been overlaid in THIS merge-mode session,
+    // so the flow queue can show progress and advance flow by flow. Reset when
+    // the mode is left, so the next merge starts with a clean queue.
+    const [overlaidFlowKeys, setOverlaidFlowKeys] = useState<ReadonlySet<string>>(
+        () => new Set<string>()
+    );
 
     const beginMerge = useCallback(
         (flow: PublishedFlow, _at: XYPosition) => {
@@ -1362,6 +1369,14 @@ const StudioEditorContent = ({
             const proposal = proposeMatches(normalised, graphRef.current.nodes);
             setMergeProposal(proposal);
             setMergeActive(true);
+            // Entering merge mode (or advancing to the next flow): record this
+            // flow as overlaid so the queue advances past it.
+            setOverlaidFlowKeys((prev) => {
+                if (prev.has(flow.key)) return prev;
+                const next = new Set(prev);
+                next.add(flow.key);
+                return next;
+            });
             log(
                 "info",
                 `Review & merge · ${flow.title} · ${proposal.nodes.length} ${proposal.nodes.length === 1 ? "node" : "nodes"} to review`
@@ -1372,6 +1387,14 @@ const StudioEditorContent = ({
         },
         [graphRef, setMergeProposal, log]
     );
+
+    // The clean exit from merge mode: back to ordinary Protocol editing, with no
+    // residue — the diff panel and the flow queue both hide, and the overlaid
+    // set resets so a later merge starts a fresh queue.
+    const exitMergeMode = useCallback(() => {
+        setMergeActive(false);
+        setOverlaidFlowKeys(new Set<string>());
+    }, []);
 
     // Picking a published flow asks how it should join the graph (merge vs
     // disjoint); the choice itself is the human's. Cancel closes with no change.
@@ -2157,9 +2180,30 @@ const StudioEditorContent = ({
                         if (node)
                             copyKeptChangeAcrossVariants(node, mergeSession.session, editActions);
                     }}
-                    onClose={() => setMergeActive(false)}
+                    onClose={exitMergeMode}
                 />
             ) : null}
+
+            {/*
+             * T9 — the merge MODE affordance + the published-flow queue. A mode
+             * inside the Protocol stage (NOT a STAGES entry): shown only while a
+             * merge/import is active, it indicates the editor is in merge review,
+             * offers a clean exit, and lets the reviewer advance flow by flow
+             * through the queue (each start wraps `beginMerge`). The component
+             * renders nothing when not active, so normal Protocol editing is
+             * untouched.
+             */}
+            <MergeMode
+                active={mergeActive && stage === "protocol"}
+                flows={published.flows}
+                overlaidKeys={overlaidFlowKeys}
+                activeKey={mergeSession.session.sourceFlowKey || null}
+                onStartFlow={(flow) => beginMerge(flow, { x: 0, y: 0 })}
+                onExit={exitMergeMode}
+                isLoading={published.isLoading}
+                isError={published.isError}
+                onRetry={published.refetch}
+            />
 
             {menu && menuContent && stage === "protocol" ? (
                 <GraphMenu
