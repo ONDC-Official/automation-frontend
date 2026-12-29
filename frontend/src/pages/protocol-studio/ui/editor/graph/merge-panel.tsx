@@ -4,6 +4,7 @@ import {
     CheckIcon,
     ChevronRightIcon,
     ClockIcon,
+    DocumentDuplicateIcon,
     MinusIcon,
     XMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -52,6 +53,13 @@ export interface IMergePanelProps {
     onReject: (nodeId: string) => void;
     /** Record "keep the divergence unmerged" for a node. */
     onDefer: (nodeId: string) => void;
+    /**
+     * Copy this node's KEPT change onto its sibling variants (the same step
+     * recurring in this session, matched by key). Optional: the action shows
+     * only when provided and the node has been accepted. Graph application goes
+     * through the editor's own actions (undoable), never from the panel.
+     */
+    onCopyAcross?: (nodeId: string) => void;
     /** Dismiss the panel (ends the review). */
     onClose?: () => void;
 }
@@ -168,6 +176,7 @@ const NodeRow = ({
     onAccept,
     onReject,
     onDefer,
+    onCopyAcross,
 }: {
     node: MergeNodeState;
     expanded: boolean;
@@ -175,6 +184,8 @@ const NodeRow = ({
     onAccept: () => void;
     onReject: () => void;
     onDefer: () => void;
+    /** Present only when copy-across is available; shown once the node is accepted. */
+    onCopyAcross?: () => void;
 }) => {
     const { proposal, decision } = node;
     const id = nodeIdOf(node);
@@ -252,6 +263,17 @@ const NodeRow = ({
                     <ClockIcon />
                     Defer
                 </button>
+                {onCopyAcross && decision === "accepted" ? (
+                    <button
+                        type="button"
+                        className="studio-key studio-key-sm"
+                        onClick={onCopyAcross}
+                        title="Apply this kept change to sibling variants (same step) in this review"
+                    >
+                        <DocumentDuplicateIcon />
+                        Copy to variants
+                    </button>
+                ) : null}
                 {/* TODO(T6/override): a reviewer value override lands here later. */}
             </div>
 
@@ -266,7 +288,14 @@ const NodeRow = ({
     );
 };
 
-export const MergePanel = ({ session, onAccept, onReject, onDefer, onClose }: IMergePanelProps) => {
+export const MergePanel = ({
+    session,
+    onAccept,
+    onReject,
+    onDefer,
+    onCopyAcross,
+    onClose,
+}: IMergePanelProps) => {
     const [minimized, setMinimized] = useState(false);
     const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
     const panelRef = useRef<HTMLElement | null>(null);
@@ -396,6 +425,7 @@ export const MergePanel = ({ session, onAccept, onReject, onDefer, onClose }: IM
                                 onAccept={() => onAccept(id)}
                                 onReject={() => onReject(id)}
                                 onDefer={() => onDefer(id)}
+                                onCopyAcross={onCopyAcross ? () => onCopyAcross(id) : undefined}
                             />
                         );
                     })}

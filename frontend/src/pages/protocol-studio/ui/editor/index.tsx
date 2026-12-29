@@ -81,6 +81,10 @@ import { EditorCanvas } from "@pages/protocol-studio/ui/editor/editor-canvas";
 import { ExplorerCard } from "@pages/protocol-studio/ui/editor/explorer";
 import { decodeHelpers } from "@pages/protocol-studio/ui/editor/flows/action-files";
 import { applyAcceptedNode } from "@pages/protocol-studio/ui/editor/flows/merge/apply";
+import {
+    copyKeptChangeAcrossVariants,
+    spawnDeferredDecision,
+} from "@pages/protocol-studio/ui/editor/flows/merge/decision";
 import { proposeMatches } from "@pages/protocol-studio/ui/editor/flows/merge/matcher";
 import { normaliseFlow } from "@pages/protocol-studio/ui/editor/flows/merge/normalise";
 import { toGraphFragment } from "@pages/protocol-studio/ui/editor/flows/published-flow";
@@ -2124,7 +2128,35 @@ const StudioEditorContent = ({
                         mergeSession.accept(nodeId);
                     }}
                     onReject={mergeSession.reject}
-                    onDefer={mergeSession.defer}
+                    onDefer={(nodeId) => {
+                        // T8 — keep-unmerged spawns an EDITABLE decision block at
+                        // the divergence (existing + incoming wired as its two
+                        // branches), through the editor's own graph actions so it
+                        // is a normal, undoable edit; the condition/cases are left
+                        // for the reviewer (the decision inspector edits them).
+                        // Then record the defer in the session, as before.
+                        const node = mergeSession.session.nodes.find(
+                            (n) => n.proposal.incoming.node.id === nodeId
+                        );
+                        if (node)
+                            spawnDeferredDecision(
+                                node,
+                                getAllNodeIds(graphRootRef.current),
+                                editActions,
+                                config.meta.version
+                            );
+                        mergeSession.defer(nodeId);
+                    }}
+                    onCopyAcross={(nodeId) => {
+                        // T8 (should-have) — copy an accepted node's kept change
+                        // onto its sibling variants' existing graph nodes (same
+                        // matchKey, in this session), via the editor's own actions.
+                        const node = mergeSession.session.nodes.find(
+                            (n) => n.proposal.incoming.node.id === nodeId
+                        );
+                        if (node)
+                            copyKeptChangeAcrossVariants(node, mergeSession.session, editActions);
+                    }}
                     onClose={() => setMergeActive(false)}
                 />
             ) : null}
