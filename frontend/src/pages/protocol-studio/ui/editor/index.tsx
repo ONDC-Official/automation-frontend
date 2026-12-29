@@ -113,7 +113,6 @@ import {
     isBoundary,
 } from "@pages/protocol-studio/ui/editor/graph/flatten";
 import { GraphMenu } from "@pages/protocol-studio/ui/editor/graph/graph-menu";
-import { InsertFlowChoiceDialog } from "@pages/protocol-studio/ui/editor/graph/insert-flow-choice-dialog";
 import { MergeMode } from "@pages/protocol-studio/ui/editor/graph/merge-mode";
 import { MergePanel } from "@pages/protocol-studio/ui/editor/graph/merge-panel";
 import {
@@ -1344,9 +1343,12 @@ const StudioEditorContent = ({
     );
 
     /**
-     * The merge seam: picking "Review & merge" routes here instead of
-     * appending the flow. A stub for now — it only records the request so the
-     * choice is observable; the merge session and diff panel land in T4/T6.
+     * The merge seam. R2: importing a published flow NEVER routes here — import
+     * is always a disjoint append (see `insertFlowDisjoint`). Merge is now a
+     * separate, human-driven activation; until the native pairwise gesture lands
+     * (R4/R5), nothing turns `mergeActive` on, so the session, diff panel and
+     * flow queue below stay rendered but dormant. The engine (`flows/merge/*`)
+     * and this wiring are kept intact for that gesture to re-point onto.
      */
     // T6 — the merge review session + its diff panel. The session state lives
     // here (on the editor), not inside the panel, so the panel can minimise and
@@ -1396,17 +1398,6 @@ const StudioEditorContent = ({
         setOverlaidFlowKeys(new Set<string>());
     }, []);
 
-    // Picking a published flow asks how it should join the graph (merge vs
-    // disjoint); the choice itself is the human's. Cancel closes with no change.
-    const [insertChoice, setInsertChoice] = useState<{
-        flow: PublishedFlow;
-        at: XYPosition;
-    } | null>(null);
-    const requestInsertFlow = useCallback(
-        (flow: PublishedFlow, at: XYPosition) => setInsertChoice({ flow, at }),
-        []
-    );
-
     const tidy = useCallback(() => {
         const current = graphRef.current;
         const positions = tidyLayout(current);
@@ -1455,7 +1446,9 @@ const StudioEditorContent = ({
               addNode,
               addGroup,
               openGroupDialog: (preselected) => setGroupDialog({ open: true, preselected }),
-              insertFlow: requestInsertFlow,
+              // R2: inserting a published flow always appends it disjoint — no
+              // choice dialog. (Merge is a separate, dormant activation.)
+              insertFlow: insertFlowDisjoint,
               duplicateNode,
               copyNode: (nodeId) => copyFromMenu(getTargetIds(nodeId)),
               cutNode: (nodeId) => copyFromMenu(getTargetIds(nodeId), true),
@@ -2228,20 +2221,6 @@ const StudioEditorContent = ({
                 onClose={() => setLiveOpen(false)}
                 onStart={startLive}
                 onSignIn={signIn}
-            />
-
-            <InsertFlowChoiceDialog
-                flow={insertChoice?.flow ?? null}
-                container={rootRef.current}
-                onClose={() => setInsertChoice(null)}
-                onMerge={() => {
-                    if (insertChoice) beginMerge(insertChoice.flow, insertChoice.at);
-                    setInsertChoice(null);
-                }}
-                onDisjoint={() => {
-                    if (insertChoice) insertFlowDisjoint(insertChoice.flow, insertChoice.at);
-                    setInsertChoice(null);
-                }}
             />
 
             <GroupDialog
