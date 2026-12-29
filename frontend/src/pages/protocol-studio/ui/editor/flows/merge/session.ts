@@ -114,6 +114,15 @@ const updateNode = (
 });
 
 /**
+ * Compile-time exhaustiveness guard: if a new {@link MergeAction} type is added
+ * and left unhandled above, this call stops type-checking (its argument is no
+ * longer `never`). Unreachable for a valid, typed dispatch.
+ */
+const assertNever = (action: never): never => {
+    throw new Error(`Unhandled merge action: ${JSON.stringify(action)}`);
+};
+
+/**
  * The pure merge reducer. Given the current state and an action, returns the
  * next state; it never mutates its input. It resolves nothing by itself: a
  * `conflict` is never auto-resolved, and no node changes unless an action names
@@ -177,11 +186,9 @@ export const mergeReducer = (state: MergeSessionState, action: MergeAction): Mer
             // thing to review.
             return createSession(action.proposal);
 
-        default: {
-            // Exhaustiveness: a new action type must be handled above.
-            const _exhaustive: never = action;
-            return state;
-        }
+        default:
+            // Exhaustiveness: an unhandled action type is a compile error.
+            return assertNever(action);
     }
 };
 
