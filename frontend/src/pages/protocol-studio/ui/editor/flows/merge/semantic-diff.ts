@@ -1,0 +1,827 @@
+import type {
+    DeltaScope,
+    StepDefinition,
+    StepDelta,
+    StepDiff,
+} from "@pages/protocol-studio/ui/editor/flows/merge/types";
+
+/**
+ * Semantic diff of two protocol steps.
+ *
+ * The engine reduces each side to a comparable form and diffs the forms, so a
+ * difference that cannot change the result (whitespace, reordered independent
+ * statements, reordered object keys) is recognised as such. It then classifies
+ * each real difference for a human reviewer. It never resolves anything.
+ *
+ * ## How a step is reduced to a comparable form
+ * - **Payload / inputs**: parsed as JSON and flattened to `path → value`, so key
+ *   order and whitespace do not matter. (If a side is not valid JSON, the two
+ *   are compared as normalised text instead.)
+ * - **saveData**: the session-key writes, already `key → spec`, compared by key.
+ * - **generate / validate code**: comments and whitespace are stripped, then the
+ *   code is reduced to three things that carry meaning — the values it produces
+ *   (`return` / `throw`), its branch guards (`if` / `else if` / `while` / `for`
+ *   / `switch`), and its remaining top-level statements. Each is normalised
+ *   (whitespace collapsed, quotes unified) before comparison.
+ *
+ * The code reduction is heuristic (no parser dependency): it reads the realistic,
+ * small generate/validate bodies these steps contain. It is intentionally
+ * conservative — when it cannot prove a change is safe it classifies it as an
+ * `intent-conflict` so a person looks at it, never the other way round.
+ */
+export const diffSteps = (before: StepDefinition, after: StepDefinition): StepDiff => {
+    const deltas: StepDelta[] = [
+        ...diffJsonScope("payload", before.payload, after.payload),
+        ...diffJsonScope("inputs", before.inputs, after.inputs),
+        ...diffSaveData(before.saveData, after.saveData),
+        ...diffCode("generate", before.generate, after.generate),
+        ...diffCode("validate", before.validate, after.validate),
+    ];
+
+    const summary = { noChange: 0, additiveSafe: 0, intentConflict: 0 };
+    for (const delta of deltas) {
+        if (delta.classification === "no-change") summary.noChange += 1;
+        else if (delta.classification === "additive-safe") summary.additiveSafe += 1;
+        else summary.intentConflict += 1;
+    }
+
+    return { deltas, summary };
+};
+
+// ───────────────────────────── payload / inputs ─────────────────────────────
+
+/** Diffs a JSON scope (payload / inputs) by flattened path. */
+const diffJsonScope = (
+    scope: Extract<DeltaScope, "payload" | "inputs">,
+    before: string | undefined,
+    after: string | undefined
+): StepDelta[] => {
+    if ((before ?? "") === (after ?? "")) return [];
+
+    const a = tryParseJson(before);
+    const b = tryParseJson(after);
+
+    // One side is not JSON: fall back to a normalised-text comparison.
+    if (!a.ok || !b.ok) {
+        if (normaliseText(before ?? "") === normaliseText(after ?? "")) return [];
+        return [
+            {
+                scope,
+                kind: "payload-field",
+                element: scope,
+                change: "changed",
+                classification: "intent-conflict",
+                before: normaliseText(before ?? "") || undefined,
+                after: normaliseText(after ?? "") || undefined,
+                reason: `The ${scope} changed (not valid JSON, so compared as text).`,
+            },
+        ];
+    }
+
+    const flatA = flatten(a.value);
+    const flatB = flatten(b.value);
+    const deltas: StepDelta[] = [];
+
+    for (const path of sortedUnion(flatA, flatB)) {
+        const inA = flatA.has(path);
+        const inB = flatB.has(path);
+        const va = flatA.get(path);
+        const vb = flatB.get(path);
+
+        if (inA && !inB) {
+            deltas.push({
+                scope,
+                kind: "payload-field",
+                element: path,
+                change: "removed",
+                classification: "intent-conflict",
+                before: va,
+                reason: `The ${scope} field "${path}" was removed, which can change what the step sends.`,
+            });
+        } else if (!inA && inB) {
+            deltas.push({
+                scope,
+                kind: "payload-field",
+                element: path,
+                change: "added",
+                classification: "additive-safe",
+                after: vb,
+                reason: `The ${scope} field "${path}" was added; it extends the payload without touching existing fields.`,
+            });
+        } else if (va !== vb) {
+            deltas.push({
+                scope,
+                kind: "payload-field",
+                element: path,
+                change: "changed",
+                classification: "intent-conflict",
+                before: va,
+                after: vb,
+                reason: `The ${scope} field "${path}" changed value.`,
+            });
+        }
+    }
+
+    return deltas;
+};
+
+// ───────────────────────────────── saveData ─────────────────────────────────
+
+/** Diffs the session-key writes by key. */
+const diffSaveData = (
+    before: Record<string, string> | undefined,
+    after: Record<string, string> | undefined
+): StepDelta[] => {
+    const a = before ?? {};
+    const b = after ?? {};
+    const deltas: StepDelta[] = [];
+
+    for (const key of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+        const inA = key in a;
+        const inB = key in b;
+        if (inA && !inB) {
+            deltas.push({
+                scope: "saveData",
+                kind: "session-key",
+                element: key,
+                change: "removed",
+                classification: "intent-conflict",
+                before: a[key],
+                reason: `Session key "${key}" is no longer written; a later step may rely on it.`,
+            });
+        } else if (!inA && inB) {
+            deltas.push({
+                scope: "saveData",
+                kind: "session-key",
+                element: key,
+                change: "added",
+                classification: "additive-safe",
+                after: b[key],
+                reason: `Session key "${key}" is written in addition; it does not touch existing keys.`,
+            });
+        } else if (a[key] !== b[key]) {
+            deltas.push({
+                scope: "saveData",
+                kind: "session-key",
+                element: key,
+                change: "changed",
+                classification: "intent-conflict",
+                before: a[key],
+                after: b[key],
+                reason: `Session key "${key}" is written from a different source.`,
+            });
+        }
+    }
+
+    return deltas;
+};
+
+// ─────────────────────────────── generate / validate ───────────────────────
+
+/** The meaning-carrying reduction of a code body. */
+interface CodeForm {
+    /** Produced values: `return` / `throw` expressions, in source order. */
+    returns: string[];
+    /** Branch guards (`if`/`else if`/`while`/`for`/`switch`/`case`), in source order. */
+    conditions: string[];
+    /** Remaining top-level statements, in source order. */
+    statements: string[];
+}
+
+const diffCode = (
+    scope: Extract<DeltaScope, "generate" | "validate">,
+    before: string | undefined,
+    after: string | undefined
+): StepDelta[] => {
+    if ((before ?? "") === (after ?? "")) return [];
+
+    const a = reduceCode(before ?? "");
+    const b = reduceCode(after ?? "");
+
+    return [
+        ...diffReturns(scope, a.returns, b.returns),
+        ...diffConditions(scope, a.conditions, b.conditions),
+        ...diffStatements(scope, a.statements, b.statements),
+    ];
+};
+
+/** Reduces a code string to its {@link CodeForm}. */
+const reduceCode = (src: string): CodeForm => {
+    const clean = stripComments(src);
+    const masked = maskStrings(clean);
+
+    const returns: string[] = [];
+    const conditions: string[] = [];
+
+    // Pull out returns/throws and branch guards by scanning the masked source
+    // (so keywords inside string literals are never matched) and slicing the
+    // real text from `clean`.
+    const keyword = /\b(return|throw|if|else\s+if|while|for|switch)\b/g;
+    let match: RegExpExecArray | null;
+    while ((match = keyword.exec(masked)) !== null) {
+        const word = match[1].replace(/\s+/g, " ");
+        if (word === "return" || word === "throw") {
+            const end = findStatementEnd(masked, match.index + match[0].length);
+            const expr = normaliseText(clean.slice(match.index + match[0].length, end));
+            returns.push(`${word}${expr ? ` ${normaliseExpr(expr)}` : ""}`);
+        } else {
+            // if / else if / while / for / switch: capture the balanced guard.
+            const open = masked.indexOf("(", match.index + match[0].length);
+            if (open === -1) continue;
+            const close = matchParen(masked, open);
+            if (close === -1) continue;
+            const guard = normaliseExpr(clean.slice(open + 1, close));
+            conditions.push(`${word} (${guard})`);
+        }
+    }
+
+    // `case X:` labels are branch guards too.
+    const caseLabel = /\bcase\b([^:]*):/g;
+    while ((match = caseLabel.exec(masked)) !== null) {
+        conditions.push(
+            `case ${normaliseExpr(clean.slice(match.index + 4, caseLabel.lastIndex - 1))}`
+        );
+    }
+
+    // Remaining top-level statements: `;`-separated at the depth of the step's
+    // body (so a `function (…) { … }` or `(…) => { … }` wrapper is seen
+    // through), minus the control-flow and return/throw segments captured above.
+    const statements = splitTopLevel(unwrapBody(clean))
+        .map((s) => normaliseExpr(s))
+        .filter((s) => s !== "" && !isControlOrReturn(s));
+
+    return { returns, conditions, statements };
+};
+
+/** Diffs produced values. Any change to a return/throw is an intent conflict. */
+const diffReturns = (scope: DeltaScope, a: string[], b: string[]): StepDelta[] => {
+    if (arraysEqual(a, b)) return [];
+
+    // Pure additions (the old returns survive, in order): new outcomes still
+    // change behaviour, so they are conflicts, not additive-safe.
+    if (isSubsequence(a, b)) {
+        return added(a, b).map((value) => ({
+            scope,
+            kind: "return",
+            element: value,
+            change: "added",
+            classification: "intent-conflict",
+            after: value,
+            reason: "A new produced value was introduced, changing what the step can return.",
+        }));
+    }
+    if (isSubsequence(b, a)) {
+        return added(b, a).map((value) => ({
+            scope,
+            kind: "return",
+            element: value,
+            change: "removed",
+            classification: "intent-conflict",
+            before: value,
+            reason: "A produced value was removed, changing what the step returns.",
+        }));
+    }
+
+    // Otherwise: values changed. Report each differing position.
+    const deltas: StepDelta[] = [];
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i += 1) {
+        if (a[i] === b[i]) continue;
+        deltas.push({
+            scope,
+            kind: "return",
+            element: a[i] ?? b[i],
+            change: "changed",
+            classification: "intent-conflict",
+            before: a[i],
+            after: b[i],
+            reason: "A produced value changed.",
+        });
+    }
+    return deltas;
+};
+
+/** Diffs branch guards. Added branches are additive; changed/removed guards conflict. */
+const diffConditions = (scope: DeltaScope, a: string[], b: string[]): StepDelta[] => {
+    if (arraysEqual(a, b)) return [];
+
+    if (isSubsequence(a, b)) {
+        return added(a, b).map((cond) => ({
+            scope,
+            kind: "condition",
+            element: cond,
+            change: "added",
+            classification: "additive-safe",
+            after: cond,
+            reason: "A new branch was added; the existing branches are unchanged.",
+        }));
+    }
+    if (isSubsequence(b, a)) {
+        return added(b, a).map((cond) => ({
+            scope,
+            kind: "condition",
+            element: cond,
+            change: "removed",
+            classification: "intent-conflict",
+            before: cond,
+            reason: "A branch was removed, which can change which path the step takes.",
+        }));
+    }
+
+    const deltas: StepDelta[] = [];
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i += 1) {
+        if (a[i] === b[i]) continue;
+        deltas.push({
+            scope,
+            kind: "condition",
+            element: a[i] ?? b[i],
+            change: "changed",
+            classification: "intent-conflict",
+            before: a[i],
+            after: b[i],
+            reason: "A branch condition changed, which can change which path the step takes.",
+        });
+    }
+    return deltas;
+};
+
+/**
+ * Diffs the remaining statements. Same multiset in a different order is a
+ * reorder — `no-change` when the moved statements are independent, otherwise a
+ * conflict. Statements that changed value (same assignment target, different
+ * expression) are conflicts; purely added statements are additive; removed
+ * statements are conflicts.
+ */
+const diffStatements = (scope: DeltaScope, a: string[], b: string[]): StepDelta[] => {
+    if (arraysEqual(a, b)) return [];
+
+    if (sameMultiset(a, b)) {
+        const dependent = hasDependentReorder(a, b);
+        return [
+            {
+                scope,
+                kind: "statement",
+                element: "statement order",
+                change: "reordered",
+                classification: dependent ? "intent-conflict" : "no-change",
+                reason: dependent
+                    ? "Dependent statements were reordered, which can change the result."
+                    : "Independent statements were reordered; the result is unchanged.",
+            },
+        ];
+    }
+
+    const removedStmts = added(b, a); // in A, not in B
+    const addedStmts = added(a, b); // in B, not in A
+    const deltas: StepDelta[] = [];
+    const pairedRemoved = new Set<string>();
+    const pairedAdded = new Set<string>();
+
+    // Pair a removed with an added statement that assigns the same target:
+    // that is a changed statement, not a remove + add.
+    for (const rem of removedStmts) {
+        const target = assignTarget(rem);
+        if (!target) continue;
+        const add = addedStmts.find(
+            (candidate) => !pairedAdded.has(candidate) && assignTarget(candidate) === target
+        );
+        if (!add) continue;
+        pairedRemoved.add(rem);
+        pairedAdded.add(add);
+        deltas.push({
+            scope,
+            kind: "statement",
+            element: target,
+            change: "changed",
+            classification: "intent-conflict",
+            before: rem,
+            after: add,
+            reason: `Statement for "${target}" changed, which can change the result.`,
+        });
+    }
+
+    for (const rem of removedStmts) {
+        if (pairedRemoved.has(rem)) continue;
+        deltas.push({
+            scope,
+            kind: "statement",
+            element: rem,
+            change: "removed",
+            classification: "intent-conflict",
+            before: rem,
+            reason: "A statement was removed, which can change the result.",
+        });
+    }
+    for (const add of addedStmts) {
+        if (pairedAdded.has(add)) continue;
+        deltas.push({
+            scope,
+            kind: "statement",
+            element: add,
+            change: "added",
+            classification: "additive-safe",
+            after: add,
+            reason: "A statement was added; it extends the step without altering existing logic.",
+        });
+    }
+
+    return deltas;
+};
+
+// ─────────────────────────────── code helpers ───────────────────────────────
+
+/** Removes `//` and block comments, leaving string/template contents intact. */
+const stripComments = (src: string): string => {
+    let out = "";
+    let mode: "code" | "line" | "block" | "sq" | "dq" | "tmpl" = "code";
+    for (let i = 0; i < src.length; i += 1) {
+        const c = src[i];
+        const c2 = src[i + 1];
+        if (mode === "code") {
+            if (c === "/" && c2 === "/") {
+                mode = "line";
+                i += 1;
+            } else if (c === "/" && c2 === "*") {
+                mode = "block";
+                i += 1;
+            } else if (c === "'") {
+                mode = "sq";
+                out += c;
+            } else if (c === '"') {
+                mode = "dq";
+                out += c;
+            } else if (c === "`") {
+                mode = "tmpl";
+                out += c;
+            } else {
+                out += c;
+            }
+            continue;
+        }
+        if (mode === "line") {
+            if (c === "\n") {
+                mode = "code";
+                out += "\n";
+            }
+            continue;
+        }
+        if (mode === "block") {
+            if (c === "*" && c2 === "/") {
+                mode = "code";
+                i += 1;
+            }
+            continue;
+        }
+        // string / template modes
+        out += c;
+        if (c === "\\") {
+            out += c2 ?? "";
+            i += 1;
+        } else if (mode === "sq" && c === "'") mode = "code";
+        else if (mode === "dq" && c === '"') mode = "code";
+        else if (mode === "tmpl" && c === "`") mode = "code";
+    }
+    return out;
+};
+
+/** Replaces string/template contents with `x`, keeping length and quotes, for keyword scanning. */
+const maskStrings = (src: string): string => {
+    let out = "";
+    let mode: "code" | "sq" | "dq" | "tmpl" = "code";
+    for (let i = 0; i < src.length; i += 1) {
+        const c = src[i];
+        if (mode === "code") {
+            if (c === "'") mode = "sq";
+            else if (c === '"') mode = "dq";
+            else if (c === "`") mode = "tmpl";
+            out += c;
+            continue;
+        }
+        if (c === "\\") {
+            out += "xx";
+            i += 1;
+            continue;
+        }
+        if (mode === "sq" && c === "'") {
+            mode = "code";
+            out += c;
+        } else if (mode === "dq" && c === '"') {
+            mode = "code";
+            out += c;
+        } else if (mode === "tmpl" && c === "`") {
+            mode = "code";
+            out += c;
+        } else {
+            out += "x";
+        }
+    }
+    return out;
+};
+
+/** Index just past the end of a statement starting at `from` (the matching top-level `;`, or end). */
+const findStatementEnd = (masked: string, from: number): number => {
+    let depth = 0;
+    for (let i = from; i < masked.length; i += 1) {
+        const c = masked[i];
+        if (c === "(" || c === "[" || c === "{") depth += 1;
+        else if (c === ")" || c === "]" || c === "}") {
+            if (depth === 0) return i;
+            depth -= 1;
+        } else if (c === ";" && depth === 0) return i;
+    }
+    return masked.length;
+};
+
+/**
+ * If the code is a single wrapping function / arrow / block, returns its body;
+ * otherwise returns the code unchanged. Lets statement extraction see through a
+ * `function (payload) { … }` or `(payload) => { … }` wrapper to the real body.
+ */
+const unwrapBody = (clean: string): string => {
+    let src = clean.trim();
+    for (let pass = 0; pass < 3; pass += 1) {
+        const masked = maskStrings(src);
+        const open = firstTopLevelBrace(masked);
+        if (open === -1) break;
+        const close = matchBrace(masked, open);
+        if (close === -1) break;
+        // The block must wrap everything (nothing meaningful after it)…
+        if (src.slice(close + 1).trim() !== "") break;
+        const header = src.slice(0, open).trim();
+        // …and be a function/arrow body or a bare block — not an object literal.
+        if (header !== "" && !/(\)|=>)$/.test(header)) break;
+        src = src.slice(open + 1, close).trim();
+    }
+    return src;
+};
+
+/** Index of the first `{` at paren/bracket depth 0, or -1. */
+const firstTopLevelBrace = (masked: string): number => {
+    let depth = 0;
+    for (let i = 0; i < masked.length; i += 1) {
+        const c = masked[i];
+        if (c === "(" || c === "[") depth += 1;
+        else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+        else if (c === "{" && depth === 0) return i;
+    }
+    return -1;
+};
+
+/** Index of the `}` matching the `{` at `open`, or -1. */
+const matchBrace = (masked: string, open: number): number => {
+    let depth = 0;
+    for (let i = open; i < masked.length; i += 1) {
+        if (masked[i] === "{") depth += 1;
+        else if (masked[i] === "}") {
+            depth -= 1;
+            if (depth === 0) return i;
+        }
+    }
+    return -1;
+};
+
+/** Index of the `)` matching the `(` at `open`, or -1. */
+const matchParen = (masked: string, open: number): number => {
+    let depth = 0;
+    for (let i = open; i < masked.length; i += 1) {
+        if (masked[i] === "(") depth += 1;
+        else if (masked[i] === ")") {
+            depth -= 1;
+            if (depth === 0) return i;
+        }
+    }
+    return -1;
+};
+
+/** Splits code into `;`-separated segments at brace/paren/bracket depth 0. */
+const splitTopLevel = (src: string): string[] => {
+    const masked = maskStrings(src);
+    const parts: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < masked.length; i += 1) {
+        const c = masked[i];
+        if (c === "(" || c === "[" || c === "{") depth += 1;
+        else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+        else if (c === ";" && depth === 0) {
+            parts.push(src.slice(start, i));
+            start = i + 1;
+        }
+    }
+    parts.push(src.slice(start));
+    return parts;
+};
+
+const CONTROL_RE = /^(return|throw|if|else|while|for|switch|case|default|break|continue|\{|\})\b/;
+
+/** True for segments already captured as a return or a control-flow header. */
+const isControlOrReturn = (stmt: string): boolean =>
+    CONTROL_RE.test(stmt) || stmt === "{" || stmt === "}" || /^[{}]+$/.test(stmt);
+
+/** Collapses whitespace and trims; keeps content. */
+const normaliseText = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+/** Normalises an expression: whitespace collapsed, single quotes unified to double. */
+const normaliseExpr = (s: string): string =>
+    normaliseText(s)
+        .replace(/'([^'\\]*)'/g, '"$1"')
+        .replace(/\s*([(),;:])\s*/g, "$1")
+        .trim();
+
+/** The assignment / declaration target of a statement, else null. */
+const assignTarget = (stmt: string): string | null => {
+    const decl = /^(?:const|let|var)\s+([$\w]+)/.exec(stmt);
+    if (decl) return decl[1];
+    const assign = /^([$\w]+(?:\.[$\w]+|\[[^\]]*\])*)\s*(?:\+|-|\*|\/|\|\||&&|\?\?)?=(?!=)/.exec(
+        stmt
+    );
+    if (assign) return assign[1];
+    return null;
+};
+
+/** Identifiers a statement defines (declares or assigns) and uses (reads). */
+const defsAndUses = (stmt: string): { defs: Set<string>; uses: Set<string> } => {
+    const defs = new Set<string>();
+    const uses = new Set<string>();
+    const target = assignTarget(stmt);
+    const declared = /^(?:const|let|var)\s+([$\w]+)/.exec(stmt)?.[1];
+    if (target) {
+        const base = target.replace(/[.[].*$/, "");
+        defs.add(base);
+        // A member/element assignment (obj.x = …) also reads the base.
+        if (target !== base) uses.add(base);
+    }
+    for (const id of identifiers(stmt)) {
+        if (id === declared) continue; // the newly declared name is not a read
+        uses.add(id);
+    }
+    return { defs, uses };
+};
+
+const JS_KEYWORDS = new Set([
+    "const",
+    "let",
+    "var",
+    "return",
+    "throw",
+    "if",
+    "else",
+    "while",
+    "for",
+    "switch",
+    "case",
+    "default",
+    "break",
+    "continue",
+    "function",
+    "new",
+    "typeof",
+    "instanceof",
+    "in",
+    "of",
+    "true",
+    "false",
+    "null",
+    "undefined",
+    "void",
+    "delete",
+    "await",
+    "async",
+    "this",
+    "class",
+    "extends",
+    "super",
+    "yield",
+    "do",
+    "try",
+    "catch",
+    "finally",
+]);
+
+/** The non-keyword identifiers referenced in a statement. */
+const identifiers = (stmt: string): Set<string> => {
+    const out = new Set<string>();
+    const re = /[$A-Za-z_][$\w]*/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(stmt)) !== null) {
+        const id = m[0];
+        // Skip property names after a dot (obj.prop → prop is not a free variable).
+        if (m.index > 0 && stmt[m.index - 1] === ".") continue;
+        if (JS_KEYWORDS.has(id)) continue;
+        out.add(id);
+    }
+    return out;
+};
+
+/** Whether two statements are order-dependent (data dependence, either direction, or same target). */
+const dependent = (s1: string, s2: string): boolean => {
+    const a = defsAndUses(s1);
+    const b = defsAndUses(s2);
+    return intersects(a.defs, b.uses) || intersects(b.defs, a.uses) || intersects(a.defs, b.defs);
+};
+
+/**
+ * Given two orderings of the same statement multiset, true if any pair that
+ * swapped relative order is dependent (so the reorder can change the result).
+ */
+const hasDependentReorder = (a: string[], b: string[]): boolean => {
+    const posB = new Map<string, number[]>();
+    b.forEach((s, i) => {
+        const list = posB.get(s);
+        if (list) list.push(i);
+        else posB.set(s, [i]);
+    });
+    // Map each occurrence in A to its matching occurrence in B, in order.
+    const cursor = new Map<string, number>();
+    const bIndexForA = a.map((s) => {
+        const list = posB.get(s) ?? [];
+        const k = cursor.get(s) ?? 0;
+        cursor.set(s, k + 1);
+        return list[k] ?? -1;
+    });
+    for (let i = 0; i < a.length; i += 1) {
+        for (let j = i + 1; j < a.length; j += 1) {
+            const flipped = bIndexForA[i] > bIndexForA[j];
+            if (flipped && dependent(a[i], a[j])) return true;
+        }
+    }
+    return false;
+};
+
+// ──────────────────────────────── utilities ─────────────────────────────────
+
+const tryParseJson = (s: string | undefined): { ok: true; value: unknown } | { ok: false } => {
+    if (s === undefined || s.trim() === "") return { ok: false };
+    try {
+        return { ok: true, value: JSON.parse(s) };
+    } catch {
+        return { ok: false };
+    }
+};
+
+/** Flattens a JSON value to `path → stringified leaf`. Arrays index by position. */
+const flatten = (value: unknown): Map<string, string> => {
+    const out = new Map<string, string>();
+    const walk = (node: unknown, path: string): void => {
+        if (node === null || typeof node !== "object") {
+            out.set(path, JSON.stringify(node));
+            return;
+        }
+        if (Array.isArray(node)) {
+            if (node.length === 0) out.set(path, "[]");
+            node.forEach((item, i) => walk(item, path === "" ? `[${i}]` : `${path}[${i}]`));
+            return;
+        }
+        const entries = Object.entries(node as Record<string, unknown>);
+        if (entries.length === 0) out.set(path, "{}");
+        for (const [key, child] of entries) walk(child, path === "" ? key : `${path}.${key}`);
+    };
+    walk(value, "");
+    return out;
+};
+
+const sortedUnion = (a: Map<string, string>, b: Map<string, string>): string[] =>
+    [...new Set([...a.keys(), ...b.keys()])].sort();
+
+const arraysEqual = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && a.every((v, i) => v === b[i]);
+
+const sameMultiset = (a: readonly string[], b: readonly string[]): boolean => {
+    if (a.length !== b.length) return false;
+    const counts = new Map<string, number>();
+    for (const v of a) counts.set(v, (counts.get(v) ?? 0) + 1);
+    for (const v of b) {
+        const n = counts.get(v);
+        if (!n) return false;
+        counts.set(v, n - 1);
+    }
+    return true;
+};
+
+/** True when `a` appears in `b` as a subsequence (order preserved, gaps allowed). */
+const isSubsequence = (a: readonly string[], b: readonly string[]): boolean => {
+    let i = 0;
+    for (const v of b) {
+        if (i < a.length && a[i] === v) i += 1;
+    }
+    return i === a.length;
+};
+
+/** The members of `b` left over after consuming one copy per member of `a` (b \ a, by multiset). */
+const added = (a: readonly string[], b: readonly string[]): string[] => {
+    const counts = new Map<string, number>();
+    for (const v of a) counts.set(v, (counts.get(v) ?? 0) + 1);
+    const out: string[] = [];
+    for (const v of b) {
+        const n = counts.get(v) ?? 0;
+        if (n > 0) counts.set(v, n - 1);
+        else out.push(v);
+    }
+    return out;
+};
+
+const intersects = (a: Set<string>, b: Set<string>): boolean => {
+    for (const v of a) if (b.has(v)) return true;
+    return false;
+};
