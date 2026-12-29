@@ -116,6 +116,10 @@ import { GraphMenu } from "@pages/protocol-studio/ui/editor/graph/graph-menu";
 import { MergeMode } from "@pages/protocol-studio/ui/editor/graph/merge-mode";
 import { MergePanel } from "@pages/protocol-studio/ui/editor/graph/merge-panel";
 import {
+    PairwiseMergePanel,
+    type PairwiseMergeResult,
+} from "@pages/protocol-studio/ui/editor/graph/pairwise-merge-panel";
+import {
     BP,
     buildGraph,
     EXEC_PIN_TOP,
@@ -1407,10 +1411,19 @@ const StudioEditorContent = ({
      */
     const [pairwiseMerge, setPairwiseMerge] = useState<{ aId: string; bId: string } | null>(null);
     const cancelPairwiseMerge = useCallback(() => setPairwiseMerge(null), []);
-    // R5 replaces this — a readable label for a node in the placeholder below.
-    const nodeApiLabel = useCallback(
-        (id: string) => graphRef.current.nodes.find((n) => n.id === id)?.api ?? id,
-        [graphRef]
+    // R6 replaces this onApply — the stub only logs the resolved merge and closes
+    // the panel. R6 folds the pair into one new merged block and rewires edges
+    // (decision D1); R5 does NOT mutate the graph.
+    const applyPairwiseMerge = useCallback(
+        (result: PairwiseMergeResult) => {
+            log(
+                "info",
+                `Pairwise merge resolved: ${result.aId} ↔ ${result.bId} ` +
+                    `(${Object.keys(result.merged).length} merged fields) — graph apply lands in R6`
+            );
+            setPairwiseMerge(null);
+        },
+        [log]
     );
 
     const tidy = useCallback(() => {
@@ -2221,41 +2234,20 @@ const StudioEditorContent = ({
             />
 
             {/*
-             * R5 replaces this placeholder. R4 only OPENS the native pairwise
-             * merge review; this is the minimal activation surface it lands on
-             * (so the new state is referenced and the gesture is visibly live)
-             * until R5 builds the real two-way diff panel and R6 applies.
-             * Themed from --studio-* tokens only.
+             * R5 — the native pairwise two-way diff & merge panel. Opens on the
+             * two same-role nodes the R4 gesture selected; the reviewer picks the
+             * surviving value field by field and previews the merged result.
+             * Merge hands the resolved step to the (R6 stub) onApply; Cancel
+             * closes with no graph change. Themed from --studio-* tokens only.
              */}
             {pairwiseMerge && stage === "protocol" ? (
-                <div
-                    className="studio-glass"
-                    role="dialog"
-                    aria-label="Merge nodes"
-                    style={{
-                        position: "absolute",
-                        zIndex: 40,
-                        top: "calc(var(--studio-header-h) + var(--studio-gap) * 2)",
-                        left: "50%",
-                        transform: "translateX(-50%)",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "10px",
-                        padding: "8px 8px 8px 12px",
-                        borderRadius: "12px",
-                        fontSize: "12px",
-                        color: "var(--studio-text)",
-                    }}
-                >
-                    <span>
-                        Merge <strong>{nodeApiLabel(pairwiseMerge.aId)}</strong>
-                        {" ↔ "}
-                        <strong>{nodeApiLabel(pairwiseMerge.bId)}</strong>
-                    </span>
-                    <button type="button" className="studio-key" onClick={cancelPairwiseMerge}>
-                        Cancel
-                    </button>
-                </div>
+                <PairwiseMergePanel
+                    aId={pairwiseMerge.aId}
+                    bId={pairwiseMerge.bId}
+                    nodes={graph.nodes}
+                    onApply={applyPairwiseMerge}
+                    onCancel={cancelPairwiseMerge}
+                />
             ) : null}
 
             {menu && menuContent && stage === "protocol" ? (
