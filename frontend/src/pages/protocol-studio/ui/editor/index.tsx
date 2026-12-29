@@ -45,7 +45,6 @@ import {
 
 import { useDragResize } from "@pages/protocol-studio/hooks/use-drag-resize";
 import { useFullscreen } from "@pages/protocol-studio/hooks/use-fullscreen";
-import { useMergeSession } from "@pages/protocol-studio/hooks/use-merge-session";
 import { usePublishedFlows } from "@pages/protocol-studio/hooks/use-published-flows";
 import { useHelpersTypeScript } from "@pages/protocol-studio/hooks/use-helpers-typescript";
 import { useSettledValue } from "@pages/protocol-studio/hooks/use-settled-value";
@@ -80,14 +79,7 @@ import { BottomDock } from "@pages/protocol-studio/ui/editor/dock";
 import { EditorCanvas } from "@pages/protocol-studio/ui/editor/editor-canvas";
 import { ExplorerCard } from "@pages/protocol-studio/ui/editor/explorer";
 import { decodeHelpers } from "@pages/protocol-studio/ui/editor/flows/action-files";
-import { applyAcceptedNode } from "@pages/protocol-studio/ui/editor/flows/merge/apply";
 import { planPairwiseMerge } from "@pages/protocol-studio/ui/editor/flows/merge/merge-apply";
-import {
-    copyKeptChangeAcrossVariants,
-    spawnDeferredDecision,
-} from "@pages/protocol-studio/ui/editor/flows/merge/decision";
-import { proposeMatches } from "@pages/protocol-studio/ui/editor/flows/merge/matcher";
-import { normaliseFlow } from "@pages/protocol-studio/ui/editor/flows/merge/normalise";
 import { toGraphFragment } from "@pages/protocol-studio/ui/editor/flows/published-flow";
 import {
     createGroupNode,
@@ -114,8 +106,12 @@ import {
     isBoundary,
 } from "@pages/protocol-studio/ui/editor/graph/flatten";
 import { GraphMenu } from "@pages/protocol-studio/ui/editor/graph/graph-menu";
-import { MergeMode } from "@pages/protocol-studio/ui/editor/graph/merge-mode";
-import { MergePanel } from "@pages/protocol-studio/ui/editor/graph/merge-panel";
+import {
+    deriveImportedFlows,
+    ImportedFlowsList,
+    type ImportedFlow,
+    type ImportedFlowRecord,
+} from "@pages/protocol-studio/ui/editor/graph/imported-flows";
 import {
     PairwiseMergePanel,
     type PairwiseMergeResult,
@@ -1336,72 +1332,81 @@ const StudioEditorContent = ({
         [screenToFlowPosition, placeFragment, log]
     );
 
+    /**
+     * R7 — provenance for the imported-flows list. A disjoint-inserted node
+     * carries no source-flow marker (`toGraphFragment` records only `usecases`,
+     * which is not a per-flow key), and adding one would mean a StudioNode schema
+     * change. Instead we keep a lightweight, session-scoped record per import —
+     * `{ importId, flowKey, title, nodeIds }` — and DERIVE the live list by
+     * filtering each record's `nodeIds` to the ids still in the graph. Limitation:
+     * records are session-scoped (lost on reload) and best-effort after a merge —
+     * a node folded into a merged block simply drops from its entry's count, which
+     * is the intended "shrinks as nodes go, then disappears" behaviour.
+     */
+    const [importedFlows, setImportedFlows] = useState<ImportedFlowRecord[]>([]);
+    const importSeq = useRef(0);
+
     // Disjoint insert — today's behaviour, unchanged: the flow becomes its own
-    // nodes, appended to the level with no wires onto the existing graph.
+    // nodes, appended to the level with no wires onto the existing graph. The
+    // insertion is also recorded (R7) so the imported-flows list can track it.
     const insertFlowDisjoint = useCallback(
         (flow: PublishedFlow, at: XYPosition) => {
             const fragment = toGraphFragment(flow, at, getAllNodeIds(graphRootRef.current));
             actions.addFragment(fragment);
+            const nodeIds = fragment.nodes.map((n) => n.id);
+            setImportedFlows((prev) => [
+                ...prev,
+                {
+                    importId: `import-${(importSeq.current += 1)}`,
+                    flowKey: flow.key,
+                    title: flow.title,
+                    nodeIds,
+                },
+            ]);
             log("success", `Inserted ${flow.title} · ${fragment.nodes.length} nodes`);
         },
         [actions, graphRootRef, log]
     );
 
-    /**
-     * The merge seam. R2: importing a published flow NEVER routes here — import
-     * is always a disjoint append (see `insertFlowDisjoint`). Merge is now a
-     * separate, human-driven activation; until the native pairwise gesture lands
-     * (R4/R5), nothing turns `mergeActive` on, so the session, diff panel and
-     * flow queue below stay rendered but dormant. The engine (`flows/merge/*`)
-     * and this wiring are kept intact for that gesture to re-point onto.
-     */
-    // T6 — the merge review session + its diff panel. The session state lives
-    // here (on the editor), not inside the panel, so the panel can minimise and
-    // restore without losing a single decision.
-    const mergeSession = useMergeSession();
-    const { setProposal: setMergeProposal } = mergeSession;
-    const [mergeActive, setMergeActive] = useState(false);
-    // T9 — which published flows have been overlaid in THIS merge-mode session,
-    // so the flow queue can show progress and advance flow by flow. Reset when
-    // the mode is left, so the next merge starts with a clean queue.
-    const [overlaidFlowKeys, setOverlaidFlowKeys] = useState<ReadonlySet<string>>(
-        () => new Set<string>()
+    // The live imported-flows list, derived from the records above against the
+    // ids still present anywhere in the graph (getAllNodeIds walks every level),
+    // so an entry shrinks — and finally drops — as its nodes are removed, grouped
+    // away or folded into a merge.
+    const importedFlowList = useMemo<ImportedFlow[]>(
+        () => deriveImportedFlows(importedFlows, getAllNodeIds(structure)),
+        [importedFlows, structure]
     );
 
-    const beginMerge = useCallback(
-        (flow: PublishedFlow, _at: XYPosition) => {
-            // Build the proposal over the CURRENT graph: normalise the inserted
-            // flow, then line its nodes up against the nodes already on the graph.
-            const normalised = normaliseFlow(flow);
-            const proposal = proposeMatches(normalised, graphRef.current.nodes);
-            setMergeProposal(proposal);
-            setMergeActive(true);
-            // Entering merge mode (or advancing to the next flow): record this
-            // flow as overlaid so the queue advances past it.
-            setOverlaidFlowKeys((prev) => {
-                if (prev.has(flow.key)) return prev;
-                const next = new Set(prev);
-                next.add(flow.key);
-                return next;
-            });
-            log(
-                "info",
-                `Review & merge · ${flow.title} · ${proposal.nodes.length} ${proposal.nodes.length === 1 ? "node" : "nodes"} to review`
-            );
-            // NOTE: accepting a node here only records the reviewer's decision in
-            // the session (what the panel shows). Writing the accepted value into
-            // the graph is T7 — see the accept seam where <MergePanel> is wired.
+    // Jump to an imported flow: select its surviving nodes and pan to them. Nodes
+    // at the current level are framed together; a node that was grouped onto
+    // another level is revealed through the editor's existing reveal path.
+    const jumpToImportedFlow = useCallback(
+        (flow: ImportedFlow) => {
+            const ids = flow.presentNodeIds;
+            if (ids.length === 0) return;
+            const onLevel = graphRef.current.nodes.filter((n) => ids.includes(n.id));
+            if (onLevel.length === 0) {
+                revealNode(ids[0]);
+                return;
+            }
+            select(selectNodeIds(onLevel.map((n) => n.id)));
+            const bounds = getGraphBounds({ nodes: onLevel, edges: [] });
+            if (bounds) centerOn(bounds, clamp(getViewport().zoom, 0.85, 1.25));
         },
-        [graphRef, setMergeProposal, log]
+        [graphRef, select, centerOn, getViewport, revealNode]
     );
 
-    // The clean exit from merge mode: back to ordinary Protocol editing, with no
-    // residue — the diff panel and the flow queue both hide, and the overlaid
-    // set resets so a later merge starts a fresh queue.
-    const exitMergeMode = useCallback(() => {
-        setMergeActive(false);
-        setOverlaidFlowKeys(new Set<string>());
-    }, []);
+    // Remove an imported flow: drop its surviving nodes through the editor's own
+    // graph actions, so the delete is a single, undoable edit and the derived
+    // list updates itself.
+    const removeImportedFlow = useCallback(
+        (flow: ImportedFlow) => {
+            if (flow.presentNodeIds.length === 0) return;
+            actions.removeNodes([...flow.presentNodeIds]);
+            log("info", `Removed ${flow.title} · ${flow.presentNodeIds.length} nodes`);
+        },
+        [actions, log]
+    );
 
     /**
      * R4 — the native pairwise merge activation. The Merge gesture (next to
@@ -2205,77 +2210,21 @@ const StudioEditorContent = ({
                 />
             ) : null}
 
-            {mergeActive && stage === "protocol" ? (
-                <MergePanel
-                    session={mergeSession.session}
-                    // The panel PRESENTS and the human decides; these callbacks
-                    // only record the decision in the session.
-                    onAccept={(nodeId) => {
-                        // T7 — apply the accepted change to the graph, then
-                        // record the decision. The write goes through the
-                        // editor's own graph actions (editActions) so it is a
-                        // normal, undoable, editable edit; `accept` then marks
-                        // the node dirty for the final compile (T10).
-                        const node = mergeSession.session.nodes.find(
-                            (n) => n.proposal.incoming.node.id === nodeId
-                        );
-                        if (node) applyAcceptedNode(node, editActions);
-                        mergeSession.accept(nodeId);
-                    }}
-                    onReject={mergeSession.reject}
-                    onDefer={(nodeId) => {
-                        // T8 — keep-unmerged spawns an EDITABLE decision block at
-                        // the divergence (existing + incoming wired as its two
-                        // branches), through the editor's own graph actions so it
-                        // is a normal, undoable edit; the condition/cases are left
-                        // for the reviewer (the decision inspector edits them).
-                        // Then record the defer in the session, as before.
-                        const node = mergeSession.session.nodes.find(
-                            (n) => n.proposal.incoming.node.id === nodeId
-                        );
-                        if (node)
-                            spawnDeferredDecision(
-                                node,
-                                getAllNodeIds(graphRootRef.current),
-                                editActions,
-                                config.meta.version
-                            );
-                        mergeSession.defer(nodeId);
-                    }}
-                    onCopyAcross={(nodeId) => {
-                        // T8 (should-have) — copy an accepted node's kept change
-                        // onto its sibling variants' existing graph nodes (same
-                        // matchKey, in this session), via the editor's own actions.
-                        const node = mergeSession.session.nodes.find(
-                            (n) => n.proposal.incoming.node.id === nodeId
-                        );
-                        if (node)
-                            copyKeptChangeAcrossVariants(node, mergeSession.session, editActions);
-                    }}
-                    onClose={exitMergeMode}
+            {/*
+             * R7 — the imported-flows list. The old centre merge-mode banner is
+             * gone (import is now always disjoint and merging is the pairwise
+             * gesture); in its place a slim docked list of the published flows
+             * imported INTO this graph, each with jump-to and remove. It renders
+             * only on the Protocol stage, and nothing at all when nothing has been
+             * imported, so it never clutters the canvas.
+             */}
+            {stage === "protocol" ? (
+                <ImportedFlowsList
+                    flows={importedFlowList}
+                    onJump={jumpToImportedFlow}
+                    onRemove={removeImportedFlow}
                 />
             ) : null}
-
-            {/*
-             * T9 — the merge MODE affordance + the published-flow queue. A mode
-             * inside the Protocol stage (NOT a STAGES entry): shown only while a
-             * merge/import is active, it indicates the editor is in merge review,
-             * offers a clean exit, and lets the reviewer advance flow by flow
-             * through the queue (each start wraps `beginMerge`). The component
-             * renders nothing when not active, so normal Protocol editing is
-             * untouched.
-             */}
-            <MergeMode
-                active={mergeActive && stage === "protocol"}
-                flows={published.flows}
-                overlaidKeys={overlaidFlowKeys}
-                activeKey={mergeSession.session.sourceFlowKey || null}
-                onStartFlow={(flow) => beginMerge(flow, { x: 0, y: 0 })}
-                onExit={exitMergeMode}
-                isLoading={published.isLoading}
-                isError={published.isError}
-                onRetry={published.refetch}
-            />
 
             {/*
              * R5 — the native pairwise two-way diff & merge panel. Opens on the
