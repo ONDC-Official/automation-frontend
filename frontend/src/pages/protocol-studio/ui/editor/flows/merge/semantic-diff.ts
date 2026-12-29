@@ -1,3 +1,5 @@
+import { parse } from "@babel/parser";
+
 import type {
     DeltaScope,
     StepDefinition,
@@ -18,16 +20,26 @@ import type {
  *   order and whitespace do not matter. (If a side is not valid JSON, the two
  *   are compared as normalised text instead.)
  * - **saveData**: the session-key writes, already `key → spec`, compared by key.
- * - **generate / validate code**: comments and whitespace are stripped, then the
- *   code is reduced to three things that carry meaning — the values it produces
- *   (`return` / `throw`), its branch guards (`if` / `else if` / `while` / `for`
- *   / `switch`), and its remaining top-level statements. Each is normalised
- *   (whitespace collapsed, quotes unified) before comparison.
+ * - **generate / validate code**: parsed to an AST with `@babel/parser` and
+ *   reduced — at EVERY depth, not just the top level — to three things that carry
+ *   meaning: the values it produces (`return` / `throw` argument expressions),
+ *   its branch structure (`if` / `else` / `switch` / `while` / `for` with their
+ *   test expressions), and its other statements (declarations / assignments /
+ *   calls). Each node is serialised to a canonical string straight from the AST,
+ *   so differences that cannot change the result — whitespace, comments,
+ *   redundant parentheses, quote style, `x as T` type assertions — collapse to
+ *   the same form, and only a real change is reported. Because the reduction is
+ *   depth-aware, a logic change buried inside a nested branch is caught too.
  *
- * The code reduction is heuristic (no parser dependency): it reads the realistic,
- * small generate/validate bodies these steps contain. It is intentionally
- * conservative — when it cannot prove a change is safe it classifies it as an
- * `intent-conflict` so a person looks at it, never the other way round.
+ * Parsing uses `{ sourceType: "module", plugins: ["typescript"], errorRecovery:
+ * true }` so TypeScript / modern-JS bodies parse. If a body cannot be parsed
+ * (the parser errors), the engine falls back to a conservative, parser-free
+ * token reducer ({@link reduceCodeHeuristic}) for BOTH sides so the two forms
+ * stay comparable; it never throws, and the module stays pure (no IO).
+ *
+ * It is intentionally conservative — when it cannot prove a change is safe it
+ * classifies it as an `intent-conflict` so a person looks at it, never the other
+ * way round. The engine only PROPOSES; it resolves nothing.
  */
 export const diffSteps = (before: StepDefinition, after: StepDefinition): StepDiff => {
     const deltas: StepDelta[] = [
@@ -178,13 +190,17 @@ const diffSaveData = (
 
 // ─────────────────────────────── generate / validate ───────────────────────
 
-/** The meaning-carrying reduction of a code body. */
+/**
+ * The meaning-carrying reduction of a code body. The AST path (preferred) fills
+ * these from EVERY depth; the heuristic fallback captures returns/guards at any
+ * depth but only top-level statements.
+ */
 interface CodeForm {
     /** Produced values: `return` / `throw` expressions, in source order. */
     returns: string[];
     /** Branch guards (`if`/`else if`/`while`/`for`/`switch`/`case`), in source order. */
     conditions: string[];
-    /** Remaining top-level statements, in source order. */
+    /** Remaining statements (declarations / assignments / calls), in source order. */
     statements: string[];
 }
 
@@ -195,8 +211,13 @@ const diffCode = (
 ): StepDelta[] => {
     if ((before ?? "") === (after ?? "")) return [];
 
-    const a = reduceCode(before ?? "");
-    const b = reduceCode(after ?? "");
+    // Prefer the AST reduction; if EITHER side fails to parse, reduce BOTH with
+    // the heuristic fallback so the two comparable forms are produced the same
+    // way (mixing an AST form with a heuristic form would invent differences).
+    const astA = reduceCodeAst(before ?? "");
+    const astB = reduceCodeAst(after ?? "");
+    const a = astA && astB ? astA : reduceCodeHeuristic(before ?? "");
+    const b = astA && astB ? astB : reduceCodeHeuristic(after ?? "");
 
     return [
         ...diffReturns(scope, a.returns, b.returns),
@@ -205,8 +226,356 @@ const diffCode = (
     ];
 };
 
-/** Reduces a code string to its {@link CodeForm}. */
-const reduceCode = (src: string): CodeForm => {
+// ───────────────────────────── AST code reduction ──────────────────────────
+
+/**
+ * A minimal structural view of a Babel AST node. We read the few fields we need
+ * off `unknown`-typed slots rather than depend on `@babel/types` at the type
+ * level, so the only dependency this module pulls in is `@babel/parser`.
+ */
+interface AstNode {
+    type: string;
+    [key: string]: unknown;
+}
+
+/** Narrows a value to an {@link AstNode} (an object with a string `type`), else null. */
+const asNode = (value: unknown): AstNode | null =>
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { type?: unknown }).type === "string"
+        ? (value as AstNode)
+        : null;
+
+/** Narrows a value to an array of {@link AstNode} (dropping holes / non-nodes). */
+const asNodes = (value: unknown): AstNode[] =>
+    Array.isArray(value) ? value.map(asNode).filter((n): n is AstNode => n !== null) : [];
+
+/**
+ * Reduces a code body to its {@link CodeForm} via a real AST, or returns `null`
+ * if it cannot be parsed (so the caller can fall back). Never throws.
+ *
+ * The AST is walked at every depth: `return`/`throw` arguments become
+ * {@link CodeForm.returns}, the test expressions of every branch become
+ * {@link CodeForm.conditions}, and every other statement becomes a normalised
+ * string in {@link CodeForm.statements}. Each expression is serialised straight
+ * from the AST, so formatting, comments, redundant parens, quote style and TS
+ * type assertions do not survive into the compared form.
+ */
+const reduceCodeAst = (src: string): CodeForm | null => {
+    if (src.trim() === "") return { returns: [], conditions: [], statements: [] };
+
+    let body: AstNode[];
+    try {
+        const result = parse(src, {
+            sourceType: "module",
+            plugins: ["typescript"],
+            errorRecovery: true,
+        }) as unknown as { program?: { body?: unknown }; errors?: unknown[] };
+        // errorRecovery keeps `parse` from throwing on broken input; a non-empty
+        // `errors` list means it did not parse cleanly, so fall back.
+        if (Array.isArray(result.errors) && result.errors.length > 0) return null;
+        body = asNodes(result.program?.body);
+    } catch {
+        return null;
+    }
+
+    const acc: CodeForm = { returns: [], conditions: [], statements: [] };
+
+    /** Last-resort: the node's own source text, normalised. */
+    const slice = (node: AstNode): string => {
+        const start = typeof node.start === "number" ? node.start : 0;
+        const end = typeof node.end === "number" ? node.end : src.length;
+        return normaliseExpr(src.slice(start, end));
+    };
+
+    const serializeList = (raw: unknown): string => asNodes(raw).map(serialize).join(",");
+
+    const serializeKey = (raw: unknown): string => {
+        const node = asNode(raw);
+        if (!node) return "";
+        if (node.type === "Identifier") return String(node.name ?? "");
+        if (node.type === "StringLiteral") return JSON.stringify(node.value);
+        if (node.type === "NumericLiteral") return String(node.value);
+        return serialize(node);
+    };
+
+    const serializeProperty = (raw: unknown): string => {
+        const node = asNode(raw);
+        if (!node) return "";
+        if (node.type === "SpreadElement" || node.type === "RestElement") {
+            return `...${serialize(node.argument)}`;
+        }
+        if (node.type === "ObjectProperty") {
+            const key = node.computed ? `[${serialize(node.key)}]` : serializeKey(node.key);
+            return node.shorthand ? key : `${key}:${serialize(node.value)}`;
+        }
+        return slice(node);
+    };
+
+    const serializeTemplate = (node: AstNode): string => {
+        const quasis = asNodes(node.quasis);
+        const exprs = asNodes(node.expressions);
+        let out = "`";
+        for (let i = 0; i < quasis.length; i += 1) {
+            const value = (quasis[i] as { value?: { cooked?: string; raw?: string } }).value;
+            out += value?.cooked ?? value?.raw ?? "";
+            if (i < exprs.length) out += `\${${serialize(exprs[i])}}`;
+        }
+        return `${out}\``;
+    };
+
+    /** Serialises the init part of a `for (...)` head (a declaration or expression). */
+    const serializeForInit = (raw: unknown): string => {
+        const node = asNode(raw);
+        if (!node) return "";
+        if (node.type === "VariableDeclaration") {
+            return asNodes(node.declarations)
+                .map((d) => {
+                    const dn = asNode(d);
+                    if (!dn) return "";
+                    return `${String(node.kind)} ${serialize(dn.id)}${
+                        dn.init ? `=${serialize(dn.init)}` : ""
+                    }`;
+                })
+                .join(",");
+        }
+        return serialize(node);
+    };
+
+    /** Canonical string for an expression node (parens/quotes/formatting erased). */
+    const serialize = (raw: unknown): string => {
+        const node = asNode(raw);
+        if (!node) return "";
+        switch (node.type) {
+            case "Identifier":
+                return String(node.name ?? "");
+            case "ThisExpression":
+                return "this";
+            case "Super":
+                return "super";
+            case "StringLiteral":
+                return JSON.stringify(node.value);
+            case "NumericLiteral":
+                return String(node.value);
+            case "BooleanLiteral":
+                return node.value ? "true" : "false";
+            case "NullLiteral":
+                return "null";
+            case "BigIntLiteral":
+                return `${String(node.value)}n`;
+            case "RegExpLiteral":
+                return `/${String(node.pattern)}/${String(node.flags ?? "")}`;
+            case "TemplateLiteral":
+                return serializeTemplate(node);
+            case "MemberExpression":
+            case "OptionalMemberExpression": {
+                const obj = serialize(node.object);
+                const optional =
+                    node.type === "OptionalMemberExpression" && node.optional ? "?." : "";
+                if (node.computed) return `${obj}${optional}[${serialize(node.property)}]`;
+                return `${obj}${optional || "."}${serialize(node.property)}`;
+            }
+            case "CallExpression":
+            case "OptionalCallExpression": {
+                const optional =
+                    node.type === "OptionalCallExpression" && node.optional ? "?." : "";
+                return `${serialize(node.callee)}${optional}(${serializeList(node.arguments)})`;
+            }
+            case "NewExpression":
+                return `new ${serialize(node.callee)}(${serializeList(node.arguments)})`;
+            case "BinaryExpression":
+            case "LogicalExpression":
+                return `${serialize(node.left)}${String(node.operator)}${serialize(node.right)}`;
+            case "AssignmentExpression":
+                return `${serialize(node.left)}${String(node.operator)}${serialize(node.right)}`;
+            case "UnaryExpression": {
+                const op = String(node.operator);
+                const sep = /[a-z]/i.test(op) ? " " : "";
+                return node.prefix === false
+                    ? `${serialize(node.argument)}${sep}${op}`
+                    : `${op}${sep}${serialize(node.argument)}`;
+            }
+            case "UpdateExpression": {
+                const op = String(node.operator);
+                return node.prefix
+                    ? `${op}${serialize(node.argument)}`
+                    : `${serialize(node.argument)}${op}`;
+            }
+            case "ConditionalExpression":
+                return `${serialize(node.test)}?${serialize(node.consequent)}:${serialize(
+                    node.alternate
+                )}`;
+            case "SequenceExpression":
+                return serializeList(node.expressions);
+            case "ArrayExpression":
+                return `[${serializeList(node.elements)}]`;
+            case "ObjectExpression":
+                return `{${asNodes(node.properties).map(serializeProperty).join(",")}}`;
+            case "SpreadElement":
+            case "RestElement":
+                return `...${serialize(node.argument)}`;
+            case "AwaitExpression":
+                return `await ${serialize(node.argument)}`;
+            case "YieldExpression":
+                return `yield ${serialize(node.argument)}`;
+            case "ParenthesizedExpression":
+                return serialize(node.expression);
+            // TS wrappers carry no runtime value, so compare the inner expression.
+            case "TSAsExpression":
+            case "TSSatisfiesExpression":
+            case "TSNonNullExpression":
+            case "TSTypeAssertion":
+                return serialize(node.expression);
+            default:
+                return slice(node);
+        }
+    };
+
+    const walkBody = (raw: unknown): void => {
+        for (const s of asNodes(raw)) walkStatement(s);
+    };
+
+    const walkStatement = (raw: unknown): void => {
+        const node = asNode(raw);
+        if (!node) return;
+        switch (node.type) {
+            case "ReturnStatement":
+                acc.returns.push(node.argument ? `return ${serialize(node.argument)}` : "return");
+                return;
+            case "ThrowStatement":
+                acc.returns.push(`throw ${serialize(node.argument)}`);
+                return;
+            case "IfStatement":
+                acc.conditions.push(`if (${serialize(node.test)})`);
+                walkStatement(node.consequent);
+                if (node.alternate) walkStatement(node.alternate);
+                return;
+            case "BlockStatement":
+                walkBody(node.body);
+                return;
+            case "SwitchStatement":
+                acc.conditions.push(`switch (${serialize(node.discriminant)})`);
+                for (const c of asNodes(node.cases)) {
+                    if (c.test) acc.conditions.push(`case ${serialize(c.test)}`);
+                    walkBody(c.consequent);
+                }
+                return;
+            case "WhileStatement":
+            case "DoWhileStatement":
+                acc.conditions.push(`while (${serialize(node.test)})`);
+                walkStatement(node.body);
+                return;
+            case "ForStatement": {
+                const init = node.init ? serializeForInit(node.init) : "";
+                const test = node.test ? serialize(node.test) : "";
+                const update = node.update ? serialize(node.update) : "";
+                acc.conditions.push(`for (${init};${test};${update})`);
+                walkStatement(node.body);
+                return;
+            }
+            case "ForInStatement":
+            case "ForOfStatement": {
+                const kw = node.type === "ForInStatement" ? "in" : "of";
+                acc.conditions.push(
+                    `for (${serializeForInit(node.left)} ${kw} ${serialize(node.right)})`
+                );
+                walkStatement(node.body);
+                return;
+            }
+            case "VariableDeclaration":
+                for (const d of asNodes(node.declarations)) {
+                    acc.statements.push(
+                        `${String(node.kind)} ${serialize(d.id)}${
+                            d.init ? `=${serialize(d.init)}` : ""
+                        }`
+                    );
+                }
+                return;
+            case "ExpressionStatement":
+                acc.statements.push(serialize(node.expression));
+                return;
+            case "TryStatement": {
+                walkStatement(node.block);
+                const handler = asNode(node.handler);
+                if (handler) walkStatement(handler.body);
+                if (node.finalizer) walkStatement(node.finalizer);
+                return;
+            }
+            case "LabeledStatement":
+                walkStatement(node.body);
+                return;
+            case "BreakStatement":
+                acc.statements.push("break");
+                return;
+            case "ContinueStatement":
+                acc.statements.push("continue");
+                return;
+            case "EmptyStatement":
+                return;
+            // Type-only declarations have no runtime meaning: skip them.
+            case "TSTypeAliasDeclaration":
+            case "TSInterfaceDeclaration":
+            case "TSEnumDeclaration":
+            case "TSModuleDeclaration":
+            case "TSDeclareFunction":
+                return;
+            default:
+                acc.statements.push(slice(node));
+                return;
+        }
+    };
+
+    // Peel a wrapping `function (…) { … }` / `(…) => { … }` / bare block so the
+    // real body is walked. An expression-bodied arrow's expression is its value.
+    let stmts = body;
+    for (let pass = 0; pass < 4; pass += 1) {
+        if (stmts.length !== 1) break;
+        const only = stmts[0];
+        if (only.type === "FunctionDeclaration") {
+            const fnBody = asNode(only.body);
+            if (fnBody && fnBody.type === "BlockStatement") {
+                stmts = asNodes(fnBody.body);
+                continue;
+            }
+            break;
+        }
+        if (only.type === "BlockStatement") {
+            stmts = asNodes(only.body);
+            continue;
+        }
+        if (only.type === "ExpressionStatement") {
+            const expr = asNode(only.expression);
+            if (
+                expr &&
+                (expr.type === "ArrowFunctionExpression" || expr.type === "FunctionExpression")
+            ) {
+                const fnBody = asNode(expr.body);
+                if (fnBody && fnBody.type === "BlockStatement") {
+                    stmts = asNodes(fnBody.body);
+                    continue;
+                }
+                // `(payload) => expr` — the expression is the produced value.
+                acc.returns.push(`return ${serialize(expr.body)}`);
+                stmts = [];
+            }
+            break;
+        }
+        break;
+    }
+
+    for (const s of stmts) walkStatement(s);
+    return acc;
+};
+
+// ──────────────────────── heuristic code reduction (fallback) ───────────────
+
+/**
+ * Parser-free reduction of a code string to its {@link CodeForm}, used only when
+ * the AST parse fails (see {@link diffCode}). It scans a comment-stripped,
+ * string-masked copy for returns / branch guards and splits the top-level
+ * statements. It is conservative by design.
+ */
+const reduceCodeHeuristic = (src: string): CodeForm => {
     const clean = stripComments(src);
     const masked = maskStrings(clean);
 
