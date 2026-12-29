@@ -1,4 +1,6 @@
-import type { GcrRole, IGcrIdentity } from "@store/api";
+import type { IGcrFlowData } from "@/types/flow-types";
+
+type GcrRole = IGcrFlowData["role"];
 
 /**
  * What each case needs to pass, in the terms the evaluation uses.
@@ -20,7 +22,7 @@ const VALID =
     "Every call you send is ACKed by GCR: it passes the domain's schema and L1 rules (GCR's own rules for what GCR adds to `search`: `catalog_full` auto, feature discovery) and signature verification.";
 const COMPLETE = "Every step of the case is completed in one run (same `context.transaction_id`).";
 
-const sellerCatalogue = (id: IGcrIdentity, step = "on_search") => [
+const sellerCatalogue = (id: IGcrFlowData, step = "on_search") => [
     `\`${step}\`: \`context.bap_id\` = \`${id.gcrSubscriberId}\` (GCR).`,
     `\`${step}\`: \`message.catalog["bpp/providers"]\` has at least one provider.`,
 ];
@@ -31,7 +33,7 @@ const ackRejection =
 const ackPages = (steps: string) =>
     `Your sync response to ${steps} is \`message.ack.status = "ACK"\` with no \`error\`.`;
 
-const SELLER: Record<string, (id: IGcrIdentity) => ICaseRequirements> = {
+const SELLER: Record<string, (id: IGcrFlowData) => ICaseRequirements> = {
     S01: (id) => ({
         sequence: [
             "GCR → you: `search` (full catalogue, `context.bap_id` = GCR, `X-Gateway-Authorization` header).",
@@ -55,16 +57,20 @@ const SELLER: Record<string, (id: IGcrIdentity) => ICaseRequirements> = {
     }),
     S03: (id) => ({
         sequence: [
-            `You → GCR: \`POST ${id.pullUrl ?? "<on-demand pull URL>"}\`, signed by you. This starts the case.`,
-            "GCR → you: `search` (full catalogue).",
-            "You → GCR: `on_search` with the full catalogue.",
+            id.testing
+                ? "The workbench skips the request a seller app would send to ask for this, and goes straight to the `search`."
+                : `Start this case first. Then ask GCR to fetch your catalogue: \`POST ${id.pullUrl ?? "<on-demand pull URL>"}\` with the body \`{"city": ["std:080"], "domain": "<your domain>"}\`, signed with your key like any ONDC call.`,
+            "GCR sends you a `search` for the full catalogue. If you asked for several cities, the workbench searches only the first.",
+            "You reply with `on_search`, containing your full catalogue.",
         ],
-        checks: [
-            "The pull request has an `Authorization` signature header whose `keyId` is the subscriber ID of this session and that verifies against your registry key.",
-            "The pull request body has `city` (non-empty array) and `domain`.",
-            ackSearch,
-            ...sellerCatalogue(id),
-        ],
+        checks: id.testing
+            ? [ackSearch, ...sellerCatalogue(id)]
+            : [
+                  "The pull request has an `Authorization` signature header whose `keyId` is the subscriber ID you entered when you started the case and that verifies against your registry key.",
+                  "The pull request body has your `domain`. `city` is optional: one code, a list of codes, or `*` for all cities.",
+                  ackSearch,
+                  ...sellerCatalogue(id),
+              ],
     }),
     S04: () => ({
         sequence: [
@@ -135,7 +141,7 @@ const catalogFull = (auto?: "true" | "false") =>
 const catalogInc = '`search`: `message.intent.tags[catalog_inc].list[mode].value` = `"start"`.';
 const bppId = "`search`: `context.bpp_id` is set (the seller app whose catalogue you want).";
 
-const BUYER: Record<string, (id: IGcrIdentity) => ICaseRequirements> = {
+const BUYER: Record<string, (id: IGcrFlowData) => ICaseRequirements> = {
     B01: () => ({
         sequence: [
             "You → GCR: full-catalogue `search`.",
@@ -225,9 +231,5 @@ export const commonRequirements = (role: GcrRole): string[] => [
         : 'Every call GCR sends you gets a sync `message.ack.status = "ACK"` with no `error`.',
 ];
 
-export const requirementsFor = (
-    flowId: string,
-    role: GcrRole,
-    identity: IGcrIdentity
-): ICaseRequirements | null =>
-    (role === "seller" ? SELLER : BUYER)[caseKey(flowId)]?.(identity) ?? null;
+export const requirementsFor = (flowId: string, gcr: IGcrFlowData): ICaseRequirements | null =>
+    (gcr.role === "seller" ? SELLER : BUYER)[caseKey(flowId)]?.(gcr) ?? null;

@@ -5,6 +5,7 @@ import { saveLog } from "../utils/console";
 import axios from "../utils/axios";
 import logger from "@ondc/automation-logger";
 import { saveSessionSettingsInDb, SettingChange, upsertSessionInDb } from "./dbService";
+import { gcrFlowsFor } from "./gcrService";
 import { resolveChangedBy } from "./sessionOwnerService";
 const SESSION_EXPIRY = 3600 * 24 * 4; // 48 hour
 const EXPECTATION_EXPIRY = 5 * 60 * 1000; // 5 minutes
@@ -70,7 +71,10 @@ export const createSessionService = async (
         },
       },
     );
-    flows = flowResponse.data.data.flows as any[];
+    flows = [
+      ...(flowResponse.data.data.flows as any[]),
+      ...(await gcrFlowsFor(data, loggerMeta)),
+    ];
   }
   const map: Record<string, any> = {};
   for (const flow of flows) {
@@ -197,10 +201,7 @@ export const updateSessionService = async (
 
     const session: SessionCache = JSON.parse(sessionData);
     const previousSettings = session.sessionDifficulty;
-    // A GCR compliance session keeps the settings it was created with.
-    const sessionDifficulty = session.sessionDifficulty?.gcrMode
-      ? undefined
-      : data.sessionDifficulty;
+    const sessionDifficulty = data.sessionDifficulty;
 
     // Update session data fields
     if (subscriberId) session.subscriberId = subscriberId;
