@@ -80,6 +80,7 @@ import { EditorCanvas } from "@pages/protocol-studio/ui/editor/editor-canvas";
 import { ExplorerCard } from "@pages/protocol-studio/ui/editor/explorer";
 import { decodeHelpers } from "@pages/protocol-studio/ui/editor/flows/action-files";
 import { planPairwiseMerge } from "@pages/protocol-studio/ui/editor/flows/merge/merge-apply";
+import { getMergePair } from "@pages/protocol-studio/ui/editor/flows/merge/pairwise";
 import { toGraphFragment } from "@pages/protocol-studio/ui/editor/flows/published-flow";
 import {
     createGroupNode,
@@ -1569,9 +1570,16 @@ const StudioEditorContent = ({
             onDuplicate: () => duplicateNodes(selectedNodeIds),
             onCopy: () => copyFromMenu(selectedNodeIds),
             onGroup: () => setGroupDialog({ open: true, preselected: selectedNodeIds }),
+            // Same native pairwise merge path as the canvas context menu: open
+            // the review on the two selected same-role nodes (gated by
+            // getMergePair, so a non-mergeable selection is a no-op).
+            onMerge: () => {
+                const pair = getMergePair(graphRef.current.nodes, selectedNodeIds);
+                if (pair) setPairwiseMerge({ aId: pair.aId, bId: pair.bId });
+            },
             onDelete: () => removeNodes(selectedNodeIds),
         }),
-        [duplicateNodes, copyFromMenu, removeNodes, selectedNodeIds]
+        [duplicateNodes, copyFromMenu, removeNodes, graphRef, selectedNodeIds]
     );
 
     // The canvas's editing shortcuts — on the Protocol stage, with no menu or dialog open,

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { NO_FILES } from "@pages/protocol-studio/ui/editor/graph/catalog";
 import {
@@ -148,5 +149,41 @@ describe("PairwiseMergePanel", () => {
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(onCancel).toHaveBeenCalledTimes(1);
         expect(onApply).not.toHaveBeenCalled();
+    });
+
+    it("collapses and re-expands the Payload scope section on its header click (TASK B)", () => {
+        renderPanel();
+
+        // The Payload section is expanded by default — its differing field shows.
+        const header = screen.getByRole("button", { name: /payload/i });
+        expect(header).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("message.order.id")).toBeInTheDocument();
+
+        // Collapse: the field is gone and the header reports collapsed.
+        fireEvent.click(header);
+        expect(header).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByText("message.order.id")).toBeNull();
+
+        // Re-expand: the field returns.
+        fireEvent.click(header);
+        expect(header).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("message.order.id")).toBeInTheDocument();
+    });
+
+    it("toggles a scope section from the keyboard (header is a real button) (TASK B)", async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        const header = screen.getByRole("button", { name: /payload/i });
+        header.focus();
+        expect(header).toHaveFocus();
+
+        await user.keyboard("{Enter}");
+        expect(header).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByText("message.order.id")).toBeNull();
+
+        await user.keyboard(" ");
+        expect(header).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("message.order.id")).toBeInTheDocument();
     });
 });
