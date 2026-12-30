@@ -15,6 +15,10 @@ import { GcrFlow, GcrFlowData, GcrRole, SessionCache } from "../interfaces/newSe
 
 const RETAIL_DOMAIN = /^ONDC:RET/;
 const DOMAINS_TTL_MS = 60_000;
+/** A session is created and read without GCR when the config service does not answer in time. */
+const CONFIG_TIMEOUT_MS = 5_000;
+const RETRY_AFTER_MS = 10_000;
+const PLAYGROUND_USECASE = "PLAYGROUND-FLOW";
 export const GCR_PULL_PATH = "/gcr/mgmt/api/v1/catalog/pull";
 
 export const isGcrFlow = (flowId: string) => flowId.startsWith("GCR_");
@@ -50,7 +54,9 @@ const getGcrDomains = async (): Promise<GcrDomains> => {
 	if (cachedDomains && Date.now() - cachedDomains.at < DOMAINS_TTL_MS) {
 		return cachedDomains.domains;
 	}
-	const response = await axios.get(`${configService()}/gcr/meta`);
+	const response = await axios.get(`${configService()}/gcr/meta`, {
+		timeout: CONFIG_TIMEOUT_MS,
+	});
 	const data = response.data?.data ?? {};
 	const domains: GcrDomains = {
 		available: data.retailDomains ?? [],
@@ -61,8 +67,12 @@ const getGcrDomains = async (): Promise<GcrDomains> => {
 	return domains;
 };
 
+/** When reading the domains for a session last failed: pages read sessions every few seconds. */
+let domainsFailedAt: number | undefined;
+
 export const clearGcrDomainsCache = () => {
 	cachedDomains = undefined;
+	domainsFailedAt = undefined;
 };
 
 const isAvailable = ({ available }: GcrDomains, domain: string, version: string) =>
@@ -98,7 +108,10 @@ const isTestingSession = ({ domain, version, npType, subscriberUrl }: SessionTar
 };
 
 const fetchGcrFlows = async (role: GcrRole): Promise<GcrFlow[]> => {
-	const response = await axios.get(`${configService()}/gcr/ui/flow`, { params: { role } });
+	const response = await axios.get(`${configService()}/gcr/ui/flow`, {
+		params: { role },
+		timeout: CONFIG_TIMEOUT_MS,
+	});
 	return response.data?.data?.flows ?? [];
 };
 
@@ -155,17 +168,22 @@ export const gcrUnavailableReason = async (
 	session: SessionCache,
 	loggerMeta: any,
 ): Promise<string | undefined> => {
-	const { domain, version, flowConfigs } = session;
+	const { domain, version, flowConfigs, usecaseId } = session;
+	// a Protocol Playground session runs the playground's own flow only
+	if (usecaseId === PLAYGROUND_USECASE) return undefined;
 	if (!RETAIL_DOMAIN.test(domain ?? "") || Object.keys(flowConfigs ?? {}).some(isGcrFlow)) {
 		return undefined;
 	}
+	if (domainsFailedAt && Date.now() - domainsFailedAt < RETRY_AFTER_MS) return undefined;
 	try {
 		const domains = await getGcrDomains();
+		domainsFailedAt = undefined;
 		if (isAvailable(domains, domain, version)) {
 			return "This session has no GCR cases. Start a new session to run them.";
 		}
 		return domains.unavailable.find((d) => d.key === domain && d.version === version)?.reason;
 	} catch (e) {
+		domainsFailedAt = Date.now();
 		logger.error("Could not read which domains GCR can run on", loggerMeta, e);
 		return undefined;
 	}

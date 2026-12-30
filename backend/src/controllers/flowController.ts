@@ -46,10 +46,9 @@ export const generateReport = async (
 		if (userId) {
 			reportParams.user_id = userId;
 		}
-		// The report service also checks the GCR cases that were run in the session. A session
-		// that has expired has none to check.
-		const session = await getSessionService(sessionId).catch(() => undefined);
-		const gcr = session && gcrReportInput(session);
+		// The report service also checks the GCR cases that were run in the session. Without the
+		// session there is no report: it would leave those cases out, and that service needs it too.
+		const gcr = gcrReportInput(await getSessionService(sessionId));
 		const response = await axios.post(
 			`${process.env.REPORTING_SERVICE}/generate-report`,
 			gcr ? { ...body, gcr } : body,
