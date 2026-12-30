@@ -84,6 +84,7 @@ export function extractMetadataValues(
 export function sessionCacheMeaningfullyChanged(prev: SessionCache, next: SessionCache): boolean {
     return (
         prev.activeFlow !== next.activeFlow ||
+        prev.pairSessionId !== next.pairSessionId ||
         JSON.stringify(prev.flowMap) !== JSON.stringify(next.flowMap)
     );
 }

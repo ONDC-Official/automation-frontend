@@ -94,6 +94,8 @@ export interface IScenarioFormData {
     subscriberUrl: string;
     npType: string;
     env: string;
+    /** `https://testing`: the session opened first, to link this one to. */
+    pairSessionId?: string;
     /** NP Portal organisation the session is for; only set for ONDC logins. */
     orgId?: string;
 }

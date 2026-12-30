@@ -59,6 +59,8 @@ export interface SessionCache {
     sessionDifficulty: SessionDifficulty;
     flowConfigs: Record<string, Flow>;
     activeFlow: null | string;
+    /** `https://testing`: the session of the other tab. */
+    pairSessionId?: string;
     /** Why a retail session has no GCR compliance cases. */
     gcrUnavailable?: string;
     formSubmissions?: Record<

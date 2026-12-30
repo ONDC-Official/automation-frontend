@@ -113,4 +113,6 @@ export interface SessionCache {
     userId?: string;
     /** NP Portal organisation the session is run for (Login via ONDC only). */
     orgId?: string;
+    /** `https://testing`: the session of the other tab, which plays the other app. */
+    pairSessionId?: string;
 }

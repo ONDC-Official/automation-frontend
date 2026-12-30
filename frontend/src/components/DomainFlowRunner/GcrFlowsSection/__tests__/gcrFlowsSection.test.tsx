@@ -115,6 +115,26 @@ describe("GcrFlowsSection", () => {
         expect(trigger()).toHaveAttribute("aria-expanded", "true");
     });
 
+    it("puts the seller app's cases first in both tabs, linked to the other tab's session", () => {
+        const testing = { testing: true };
+        const s1 = gcrFlow("S1", {}, testing);
+        const b1 = gcrFlow("B1", {}, testing);
+        const order = () =>
+            screen.getAllByText(/^[SB]1 title/).map((row) => row.textContent?.trim());
+
+        const seller = setup({ flows: [s1], counterpartFlows: [b1], pairSessionId: "other" });
+        expect(order()).toEqual(["S1 title", "B1 title"]);
+        expect(seller.slots[s1.id].pairSessionId).toBe("other");
+        expect(seller.slots[b1.id].pairSessionId).toBe("other");
+        expect(screen.getByText(/it starts or stops in both/)).toBeInTheDocument();
+        seller.unmount();
+
+        setup({ flows: [b1], counterpartFlows: [s1] });
+        expect(order()).toEqual(["S1 title", "B1 title"]);
+        // sessions that are not linked are still started by hand
+        expect(screen.getByText(/Start the same case in both tabs/)).toBeInTheDocument();
+    });
+
     it("shows the setup before the session's first case, until it is confirmed", async () => {
         const { slots } = setup();
         const press = (flow: Flow) => {

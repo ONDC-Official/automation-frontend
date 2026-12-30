@@ -34,6 +34,10 @@ import { useSession } from "@hooks/useSession";
 import { useAppSelector } from "@store/hooks";
 import { selectActiveFlowLifecycleInFlight } from "@store/slices/sessionSlice";
 import StepErrorDialog, { type StepErrorPopup } from "@components/DomainFlowRunner/StepErrorDialog";
+import {
+    TestingPairError,
+    useTestingPair,
+} from "@components/DomainFlowRunner/hooks/useTestingPair";
 import { useStepErrorPopup } from "@components/DomainFlowRunner/hooks/useStepErrorPopup";
 import { SESSION_SIDE_PANEL_ID } from "@components/DomainFlowRunner/SessionSidePanel";
 import type { PayloadResponse } from "@store/api";
@@ -61,6 +65,7 @@ export function FlowRunAccordion({
     waitingHint,
     onPercentChange,
     confirmStart,
+    pairSessionId,
 }: IFlowRunAccordionProps) {
     const [inputPopUp, setInputPopUp] = useState(false);
     const [isOpen, setIsOpen] = useState(false);
@@ -73,6 +78,8 @@ export function FlowRunAccordion({
         missedSteps: [],
     });
     const [activeFormConfig, setActiveFormConfig] = useState<FormConfigType | null>(null);
+    // The session the open form starts: this tab's, or the other tab's for a paired case.
+    const [formSessionId, setFormSessionId] = useState(sessionId);
     const [activeFormTitle, setActiveFormTitle] = useState<string | undefined>(undefined);
     const contentRef = useRef<HTMLDivElement>(null);
     const [maxHeight, setMaxHeight] = useState("0px");
@@ -108,6 +115,8 @@ export function FlowRunAccordion({
     const [proceedFlow] = useProceedFlowMutation();
     const [putCacheData] = usePutCacheDataMutation();
     const [addFlowToSessionInDB] = useAddFlowToSessionInDBMutation();
+
+    const pair = useTestingPair(pairSessionId, flow.id, activeFlow === flow.id);
 
     const { popup: stepErrorPopup, dismiss: dismissStepError } = useStepErrorPopup({
         sequence: mappedFlow.sequence,
@@ -244,7 +253,7 @@ export function FlowRunAccordion({
     async function handleFormForNewFlow(formData: SubmitEventParams) {
         try {
             await newFlow({
-                sessionId,
+                sessionId: formSessionId,
                 flowId: flow.id,
                 transactionId: uuidv4(),
                 jsonPathChanges: formData.jsonPath,
@@ -265,6 +274,14 @@ export function FlowRunAccordion({
         },
         [applyOptimisticActiveFlow]
     );
+
+    const askForInputs = (inputs: unknown, targetSessionId: string) => {
+        toast.info("Inputs are required to start the flow");
+        setActiveFormConfig(inputs as FormConfigType);
+        setActiveFormTitle(flow.title ?? flow.id);
+        setFormSessionId(targetSessionId);
+        setInputPopUp(true);
+    };
 
     const startFlow = async () => {
         if (!sessionCache) return;
@@ -291,6 +308,13 @@ export function FlowRunAccordion({
                 );
             }
 
+            let pairSession: SessionCache | undefined;
+            if (pair) {
+                // Already started from the other tab, which this one has not polled yet
+                if (normalizeServerActiveFlow(latestSession.activeFlow) === flow.id) return;
+                pairSession = await pair.ready();
+            }
+
             const canStart = await canStartFlow(latestSession, mappedFlow);
             if (gen !== lifecycleGenRef.current) return;
             if (!canStart) {
@@ -298,7 +322,9 @@ export function FlowRunAccordion({
                 return;
             }
 
-            const forceFresh = shouldForceFreshStart(flow.id) || !sessionCache.flowMap?.[flow.id];
+            // Both sessions must be on the same run, so a paired case never resumes an old one
+            const forceFresh =
+                Boolean(pair) || shouldForceFreshStart(flow.id) || !sessionCache.flowMap?.[flow.id];
             const serverTx = latestSession.flowMap?.[flow.id];
             const localTx = sessionCache.flowMap?.[flow.id];
 
@@ -312,24 +338,43 @@ export function FlowRunAccordion({
                 // Server may still carry the old mapping after Clear — clear again so
                 // the new transaction is the only one, then start fresh (NACK vs uncleared peer).
                 if (serverTx) {
+                    if (pair) onFlowClear(flow.id);
                     await clearFlowData({ sessionId, flowId: flow.id });
                 }
+                if (pair) {
+                    // Before any call is sent: the API service rewrites the session on a
+                    // run's first call, and would undo a write made at the same time
+                    await putCacheData({ data: { activeFlow: flow.id }, sessionId }).unwrap();
+                    if (gen !== lifecycleGenRef.current) return;
+                }
+                // The buyer (BAP) session waits for the call the seller (BPP) session sends
+                if (pair && pairSession?.npType === "BAP") await pair.start(pairSession);
                 const txId = uuidv4();
                 const result = await newFlow({ sessionId, flowId: flow.id, transactionId: txId });
-                const data = result.data;
-                if (data?.inputs) {
-                    toast.info("Inputs are required to start the flow");
-                    setActiveFormConfig(data.inputs as unknown as FormConfigType);
-                    setActiveFormTitle(flow.title ?? flow.id);
-                    setInputPopUp(true);
+                if (pair && result.error) throw result.error;
+                if (result.data?.inputs) askForInputs(result.data.inputs, sessionId);
+                if (pair && pairSession?.npType === "BPP") {
+                    const started = await pair.start(pairSession);
+                    if (started?.inputs) askForInputs(started.inputs, pair.sessionId);
                 }
                 onFreshStartConsumed(flow.id);
             }
             if (gen !== lifecycleGenRef.current) return;
-            await putCacheData({ data: { activeFlow: flow.id }, sessionId });
+            if (!pair) await putCacheData({ data: { activeFlow: flow.id }, sessionId });
         } catch (e) {
             if (gen !== lifecycleGenRef.current) return;
             revertActiveFlow(previousActive);
+            if (e instanceof TestingPairError) {
+                toast.error(e.message);
+                return;
+            }
+            if (pair) {
+                await Promise.allSettled([
+                    pair.stop(),
+                    deleteExpectation({ sessionId, subscriberUrl: subUrl }),
+                    putCacheData({ data: { activeFlow: "NONE" }, sessionId }),
+                ]);
+            }
             toast.error("Error while starting flow");
             console.error(e);
         } finally {
@@ -382,6 +427,7 @@ export function FlowRunAccordion({
             // cannot be overwritten by a late putCacheData RMW of the session.
             void deleteExpectation({ sessionId, subscriberUrl: subUrl });
             await putCacheData({ data: { activeFlow: "NONE" }, sessionId });
+            await pair?.stop();
         } catch (err) {
             console.error(err);
             toast.error("Error while stopping flow");
