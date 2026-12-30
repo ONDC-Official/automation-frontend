@@ -686,6 +686,13 @@ export interface IMultiSelectionActions {
     onDuplicate: () => void;
     onCopy: () => void;
     onGroup: () => void;
+    /**
+     * Fold the two selected nodes into one merged block — the SAME native
+     * pairwise merge gesture as the canvas context menu (`beginPairwiseMerge`).
+     * Only meaningful when the selection is exactly two mergeable (same-role)
+     * nodes; the inspector disables the action otherwise.
+     */
+    onMerge: () => void;
     onDelete: () => void;
 }
 

@@ -79,6 +79,8 @@ import { BottomDock } from "@pages/protocol-studio/ui/editor/dock";
 import { EditorCanvas } from "@pages/protocol-studio/ui/editor/editor-canvas";
 import { ExplorerCard } from "@pages/protocol-studio/ui/editor/explorer";
 import { decodeHelpers } from "@pages/protocol-studio/ui/editor/flows/action-files";
+import { planPairwiseMerge } from "@pages/protocol-studio/ui/editor/flows/merge/merge-apply";
+import { getMergePair } from "@pages/protocol-studio/ui/editor/flows/merge/pairwise";
 import { toGraphFragment } from "@pages/protocol-studio/ui/editor/flows/published-flow";
 import {
     createGroupNode,
@@ -105,6 +107,16 @@ import {
     isBoundary,
 } from "@pages/protocol-studio/ui/editor/graph/flatten";
 import { GraphMenu } from "@pages/protocol-studio/ui/editor/graph/graph-menu";
+import {
+    deriveImportedFlows,
+    ImportedFlowsList,
+    type ImportedFlow,
+    type ImportedFlowRecord,
+} from "@pages/protocol-studio/ui/editor/graph/imported-flows";
+import {
+    PairwiseMergePanel,
+    type PairwiseMergeResult,
+} from "@pages/protocol-studio/ui/editor/graph/pairwise-merge-panel";
 import {
     BP,
     buildGraph,
@@ -1321,13 +1333,157 @@ const StudioEditorContent = ({
         [screenToFlowPosition, placeFragment, log]
     );
 
-    const insertFlow = useCallback(
+    /**
+     * R7 — provenance for the imported-flows list. A disjoint-inserted node
+     * carries no source-flow marker (`toGraphFragment` records only `usecases`,
+     * which is not a per-flow key), and adding one would mean a StudioNode schema
+     * change. Instead we keep a lightweight, session-scoped record per import —
+     * `{ importId, flowKey, title, nodeIds }` — and DERIVE the live list by
+     * filtering each record's `nodeIds` to the ids still in the graph. Limitation:
+     * records are session-scoped (lost on reload) and best-effort after a merge —
+     * a node folded into a merged block simply drops from its entry's count, which
+     * is the intended "shrinks as nodes go, then disappears" behaviour.
+     */
+    const [importedFlows, setImportedFlows] = useState<ImportedFlowRecord[]>([]);
+    const importSeq = useRef(0);
+
+    // Disjoint insert — today's behaviour, unchanged: the flow becomes its own
+    // nodes, appended to the level with no wires onto the existing graph. The
+    // insertion is also recorded (R7) so the imported-flows list can track it.
+    const insertFlowDisjoint = useCallback(
         (flow: PublishedFlow, at: XYPosition) => {
             const fragment = toGraphFragment(flow, at, getAllNodeIds(graphRootRef.current));
             actions.addFragment(fragment);
+            const nodeIds = fragment.nodes.map((n) => n.id);
+            setImportedFlows((prev) => [
+                ...prev,
+                {
+                    importId: `import-${(importSeq.current += 1)}`,
+                    flowKey: flow.key,
+                    title: flow.title,
+                    nodeIds,
+                },
+            ]);
             log("success", `Inserted ${flow.title} · ${fragment.nodes.length} nodes`);
         },
         [actions, graphRootRef, log]
+    );
+
+    // The live imported-flows list, derived from the records above against the
+    // ids still present anywhere in the graph (getAllNodeIds walks every level),
+    // so an entry shrinks — and finally drops — as its nodes are removed, grouped
+    // away or folded into a merge.
+    const importedFlowList = useMemo<ImportedFlow[]>(
+        () => deriveImportedFlows(importedFlows, getAllNodeIds(structure)),
+        [importedFlows, structure]
+    );
+
+    // Jump to an imported flow: select its surviving nodes and pan to them. Nodes
+    // at the current level are framed together; a node that was grouped onto
+    // another level is revealed through the editor's existing reveal path.
+    const jumpToImportedFlow = useCallback(
+        (flow: ImportedFlow) => {
+            const ids = flow.presentNodeIds;
+            if (ids.length === 0) return;
+            const onLevel = graphRef.current.nodes.filter((n) => ids.includes(n.id));
+            if (onLevel.length === 0) {
+                revealNode(ids[0]);
+                return;
+            }
+            select(selectNodeIds(onLevel.map((n) => n.id)));
+            const bounds = getGraphBounds({ nodes: onLevel, edges: [] });
+            if (bounds) centerOn(bounds, clamp(getViewport().zoom, 0.85, 1.25));
+        },
+        [graphRef, select, centerOn, getViewport, revealNode]
+    );
+
+    // Remove an imported flow: drop its surviving nodes through the editor's own
+    // graph actions, so the delete is a single, undoable edit and the derived
+    // list updates itself.
+    const removeImportedFlow = useCallback(
+        (flow: ImportedFlow) => {
+            if (flow.presentNodeIds.length === 0) return;
+            actions.removeNodes([...flow.presentNodeIds]);
+            log("info", `Removed ${flow.title} · ${flow.presentNodeIds.length} nodes`);
+        },
+        [actions, log]
+    );
+
+    /**
+     * R4 — the native pairwise merge activation. The Merge gesture (next to
+     * Group in the node menu) sets this to the two same-role nodes being
+     * reviewed; it is the SEAM R5 renders the two-way diff panel from and R6
+     * applies (folding the pair into one new merged block). Separate from the
+     * dormant flow-overlay plumbing above. Cleared on cancel.
+     */
+    const [pairwiseMerge, setPairwiseMerge] = useState<{ aId: string; bId: string } | null>(null);
+    const cancelPairwiseMerge = useCallback(() => setPairwiseMerge(null), []);
+    /**
+     * R6 — fold the resolved pairwise merge into the graph (decision D1): the two
+     * originals become ONE NEW merged block that replaces both, with every edge
+     * that touched either re-pointed at the new node. The {@link planPairwiseMerge}
+     * planner is pure; the apply goes ONLY through {@link StudioGraphActions}, so
+     * undo/history stay coherent.
+     *
+     * Sequence: ONE `addFragment` adds the merged node + rewired edges while A and
+     * B still exist (so the rewired edges' neighbours resolve); then, for every
+     * OTHER node whose `responseFor` / `repeat.resetOn` named A or B, an
+     * `updateNode` re-points that pointer at the new node — so when `removeNodes`
+     * runs its `repointAll(…, null)` there is nothing left naming the pair to
+     * null (that gap would silently drop a link, e.g. a later action that resets
+     * on one of the two merged callbacks); finally `removeNodes([a, b])` cascades
+     * the pair's now-stale edges. Undo backs it out step by step (addFragment +
+     * one update per re-pointed field + removeNodes); there is no batch primitive
+     * and multi-step undo is accepted (round-1 decision). HUMAN-DRIVEN: nothing
+     * re-decides here — only the reviewer's resolved `result` is applied.
+     */
+    const applyPairwiseMerge = useCallback(
+        (result: PairwiseMergeResult) => {
+            // The planner is pure and runs before any graph mutation, so a thrown
+            // plan (e.g. a selected node deleted from under the open panel) leaves
+            // the graph untouched. Surface it and bail rather than crash the editor.
+            let plan: ReturnType<typeof planPairwiseMerge>;
+            try {
+                plan = planPairwiseMerge(graphRef.current, result);
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                log("error", `Merge failed: ${detail}`);
+                toast.error("Couldn't merge — one of the two steps is no longer on the graph.");
+                setPairwiseMerge(null);
+                return;
+            }
+            const { newNode, edges, removeIds, repoint } = plan;
+            // Add the merged node + its rewired edges first (A and B still present,
+            // so no wire dangles).
+            actions.addFragment({ nodes: [newNode], edges });
+            // Re-point identity-pointers (responseFor / repeat.resetOn) that named
+            // a merged original at the new node BEFORE the remove, so removeNodes
+            // nulls nothing. `updateNode`'s patch is shallow-merged, so `resetOn`
+            // (nested in `repeat`) is re-pointed by passing the whole `repeat`.
+            for (const { nodeId, field } of repoint) {
+                if (field === "responseFor") {
+                    actions.updateNode(nodeId, { responseFor: newNode.id });
+                    continue;
+                }
+                const node = graphRef.current.nodes.find((n) => n.id === nodeId);
+                if (node?.repeat) {
+                    actions.updateNode(nodeId, {
+                        repeat: { ...node.repeat, resetOn: newNode.id },
+                    });
+                }
+            }
+            // Drop the pair — removeNodes cascades their old edges, leaving only
+            // the rewired ones on the new node.
+            actions.removeNodes(removeIds);
+            log(
+                "info",
+                `Merged ${result.aId} ↔ ${result.bId} into ${newNode.id} ` +
+                    `(${edges.length} edge${edges.length === 1 ? "" : "s"} rewired` +
+                    `${repoint.length > 0 ? `, ${repoint.length} pointer${repoint.length === 1 ? "" : "s"} re-pointed` : ""})`
+            );
+            setPairwiseMerge(null);
+        },
+        [actions, graphRef, log]
     );
 
     const tidy = useCallback(() => {
@@ -1378,7 +1534,16 @@ const StudioEditorContent = ({
               addNode,
               addGroup,
               openGroupDialog: (preselected) => setGroupDialog({ open: true, preselected }),
-              insertFlow,
+              // R4: open the native pairwise merge review on the two same-role
+              // nodes (menu-content gates eligibility via getMergePair). Opens
+              // the review only — R5 renders it, R6 applies.
+              beginPairwiseMerge: (aId, bId) => {
+                  setPairwiseMerge({ aId, bId });
+                  closeMenu();
+              },
+              // R2: inserting a published flow always appends it disjoint — no
+              // choice dialog. (Merge is a separate, dormant activation.)
+              insertFlow: insertFlowDisjoint,
               duplicateNode,
               copyNode: (nodeId) => copyFromMenu(getTargetIds(nodeId)),
               cutNode: (nodeId) => copyFromMenu(getTargetIds(nodeId), true),
@@ -1415,9 +1580,16 @@ const StudioEditorContent = ({
             onDuplicate: () => duplicateNodes(selectedNodeIds),
             onCopy: () => copyFromMenu(selectedNodeIds),
             onGroup: () => setGroupDialog({ open: true, preselected: selectedNodeIds }),
+            // Same native pairwise merge path as the canvas context menu: open
+            // the review on the two selected same-role nodes (gated by
+            // getMergePair, so a non-mergeable selection is a no-op).
+            onMerge: () => {
+                const pair = getMergePair(graphRef.current.nodes, selectedNodeIds);
+                if (pair) setPairwiseMerge({ aId: pair.aId, bId: pair.bId });
+            },
             onDelete: () => removeNodes(selectedNodeIds),
         }),
-        [duplicateNodes, copyFromMenu, removeNodes, selectedNodeIds]
+        [duplicateNodes, copyFromMenu, removeNodes, graphRef, selectedNodeIds]
     );
 
     // The canvas's editing shortcuts — on the Protocol stage, with no menu or dialog open,
@@ -2053,6 +2225,39 @@ const StudioEditorContent = ({
                     domain={config.meta.domain}
                     version={config.meta.version}
                     lastSaved={run.lastSaved}
+                />
+            ) : null}
+
+            {/*
+             * R7 — the imported-flows list. The old centre merge-mode banner is
+             * gone (import is now always disjoint and merging is the pairwise
+             * gesture); in its place a slim docked list of the published flows
+             * imported INTO this graph, each with jump-to and remove. It renders
+             * only on the Protocol stage, and nothing at all when nothing has been
+             * imported, so it never clutters the canvas.
+             */}
+            {stage === "protocol" ? (
+                <ImportedFlowsList
+                    flows={importedFlowList}
+                    onJump={jumpToImportedFlow}
+                    onRemove={removeImportedFlow}
+                />
+            ) : null}
+
+            {/*
+             * R5 — the native pairwise two-way diff & merge panel. Opens on the
+             * two same-role nodes the R4 gesture selected; the reviewer picks the
+             * surviving value field by field and previews the merged result.
+             * Merge hands the resolved step to the (R6 stub) onApply; Cancel
+             * closes with no graph change. Themed from --studio-* tokens only.
+             */}
+            {pairwiseMerge && stage === "protocol" ? (
+                <PairwiseMergePanel
+                    aId={pairwiseMerge.aId}
+                    bId={pairwiseMerge.bId}
+                    nodes={graph.nodes}
+                    onApply={applyPairwiseMerge}
+                    onCancel={cancelPairwiseMerge}
                 />
             ) : null}
 
