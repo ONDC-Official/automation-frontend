@@ -1439,10 +1439,20 @@ const StudioEditorContent = ({
      */
     const applyPairwiseMerge = useCallback(
         (result: PairwiseMergeResult) => {
-            const { newNode, edges, removeIds, repoint } = planPairwiseMerge(
-                graphRef.current,
-                result
-            );
+            // The planner is pure and runs before any graph mutation, so a thrown
+            // plan (e.g. a selected node deleted from under the open panel) leaves
+            // the graph untouched. Surface it and bail rather than crash the editor.
+            let plan: ReturnType<typeof planPairwiseMerge>;
+            try {
+                plan = planPairwiseMerge(graphRef.current, result);
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                log("error", `Merge failed: ${detail}`);
+                toast.error("Couldn't merge — one of the two steps is no longer on the graph.");
+                setPairwiseMerge(null);
+                return;
+            }
+            const { newNode, edges, removeIds, repoint } = plan;
             // Add the merged node + its rewired edges first (A and B still present,
             // so no wire dangles).
             actions.addFragment({ nodes: [newNode], edges });

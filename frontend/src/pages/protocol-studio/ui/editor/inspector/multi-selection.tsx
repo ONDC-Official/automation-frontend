@@ -6,7 +6,7 @@ import {
     TrashIcon,
 } from "@heroicons/react/24/outline";
 
-import { getMergePair } from "@pages/protocol-studio/ui/editor/flows/merge/pairwise";
+import { canMergePair } from "@pages/protocol-studio/ui/editor/flows/merge/pairwise";
 import { NODE_KINDS } from "@pages/protocol-studio/ui/editor/graph/catalog";
 import { PropSection } from "@pages/protocol-studio/ui/editor/inspector/property-fields";
 import { formatShortcut } from "@pages/protocol-studio/ui/editor/shortcuts";
@@ -26,11 +26,10 @@ export const MultiSelection = ({
     // eligibility the context-menu "Merge with…" item uses (`getMergePair`).
     // More than two selected, or a non-matching pair, keeps it visible but
     // disabled, with the reason the context menu gives.
-    const canMerge =
-        getMergePair(
-            nodes,
-            nodes.map((node) => node.id)
-        ) !== null;
+    const canMerge = canMergePair(
+        nodes,
+        nodes.map((node) => node.id)
+    );
     return (
         <div className="bp-props">
             <PropSection title={`${nodes.length} nodes`}>

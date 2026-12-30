@@ -191,6 +191,13 @@ export const stepFromNode = (node: Pick<StudioNode, "files" | "saveData">): Step
 });
 
 /**
+ * `hasSemanticChange` and `hasConflict` are the diff engine's semantic-query
+ * API: the one-line predicates callers use to ask "do these steps differ by
+ * meaning?" / "is there a conflict a human must resolve?" without walking
+ * `deltas` themselves. They are the assertion vocabulary of the diff test suite
+ * and the intended entry points for the planned v2↔v2 diff; keep them as the
+ * engine's public contract rather than inlining their one-liner at each caller.
+ *
  * True when the two steps differ by meaning — a safe addition or a conflict.
  * False when they are identical or differ only cosmetically (every delta is
  * `no-change`: whitespace, or a reorder of independent statements).
