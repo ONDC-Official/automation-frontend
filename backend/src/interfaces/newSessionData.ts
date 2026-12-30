@@ -113,6 +113,8 @@ export interface SessionCache {
     userId?: string;
     /** NP Portal organisation the session is run for (Login via ONDC only). */
     orgId?: string;
+    /** `https://testing`: the session of the other tab, which plays the other app. */
+    pairSessionId?: string;
     // FLOWGEN: the four FD fields below are added to the session in Redis. The Go plugin's
     // UpdateSessionCache must keep them (fixed in beckn-plugins sessioncache.go, see FLOWGEN there).
     /** FD: the participant's capability declaration, as given when the session was created. */

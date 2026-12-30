@@ -32,11 +32,13 @@ const SetupRow = ({ label, value }: { label: string; value: string }) => (
 const setupTitle = (gcr: IGcrFlowData) => (gcr.testing ? "Testing mode" : "Set up your app");
 
 /** What the user needs before running a case: also shown before the session's first one. */
-const SetupDetails = ({ gcr }: { gcr: IGcrFlowData }) =>
+const SetupDetails = ({ gcr, isPaired }: { gcr: IGcrFlowData; isPaired: boolean }) =>
     gcr.testing ? (
         <p className="text-body-2 text-text-secondary">
-            The workbench plays both apps, one in each tab. Start the same case in both tabs: the
-            buyer (BAP) tab first, then the seller (BPP) tab.
+            The workbench plays both apps, one in each tab.{" "}
+            {isPaired
+                ? "Start or stop a case in either tab and it starts or stops in both."
+                : "Start the same case in both tabs: the buyer (BAP) tab first, then the seller (BPP) tab."}
         </p>
     ) : (
         <>
@@ -64,9 +66,16 @@ const PullHint = ({ url }: { url?: string }) => (
     </>
 );
 
+const GroupHeading = ({ app, note }: { app: string; note: string }) => (
+    <div className="mb-3">
+        <h3 className="text-body-1 font-bold text-text-primary">Cases for the {app} app</h3>
+        <p className="text-body-2 text-text-secondary">{note}</p>
+    </div>
+);
+
 type FlowRowSlots = Pick<
     IFlowRunAccordionProps,
-    "titleBadge" | "waitingHint" | "onPercentChange" | "confirmStart"
+    "titleBadge" | "waitingHint" | "onPercentChange" | "confirmStart" | "pairSessionId"
 >;
 
 interface IGcrFlowsSectionProps {
@@ -78,6 +87,8 @@ interface IGcrFlowsSectionProps {
     activeFlow: string | null;
     /** Why the session has no cases; the section is then shown greyed out. */
     unavailableReason?: string;
+    /** The other tab's session in testing mode: cases start and stop in both. */
+    pairSessionId?: string;
     /** Renders the page's own flow row, with what is particular to a GCR case. */
     renderFlow: (flow: Flow, slots: FlowRowSlots) => ReactNode;
 }
@@ -89,6 +100,7 @@ export const GcrFlowsSection = ({
     hasStarted = false,
     activeFlow,
     unavailableReason,
+    pairSessionId,
     renderFlow,
 }: IGcrFlowsSectionProps) => {
     const isRunning = [...flows, ...counterpartFlows].some((flow) => flow.id === activeFlow);
@@ -144,6 +156,37 @@ export const GcrFlowsSection = ({
     const gcr = flows[0].meta?.gcr as IGcrFlowData;
     const otherApp = gcr.role === "seller" ? "buyer" : "seller";
     const completed = flows.filter((flow) => percents[flow.id] === 100).length;
+    const isPaired = Boolean(pairSessionId);
+    const hasCounterpart = counterpartFlows.length > 0;
+
+    const ownCases = (
+        <div key="own" className="mb-5 last:mb-0">
+            {hasCounterpart ? (
+                <GroupHeading app={gcr.role} note="These count towards this tab's report." />
+            ) : null}
+            {flows.map((flow) =>
+                renderFlow(flow, {
+                    titleBadge: <CaseHelp flow={flow} />,
+                    waitingHint:
+                        flow.meta?.trigger === "NP_PULL" && !gcr.testing ? (
+                            <PullHint url={gcr.pullUrl} />
+                        ) : undefined,
+                    onPercentChange,
+                    confirmStart,
+                    pairSessionId,
+                })
+            )}
+        </div>
+    );
+    const counterpartCases = hasCounterpart ? (
+        <div key="counterpart" className="mb-5 last:mb-0">
+            <GroupHeading
+                app={otherApp}
+                note={`Here this tab plays the ${otherApp} app for the other tab. Results are in that tab's report.`}
+            />
+            {counterpartFlows.map((flow) => renderFlow(flow, { confirmStart, pairSessionId }))}
+        </div>
+    ) : null;
 
     return (
         <CollapsibleSection
@@ -160,35 +203,11 @@ export const GcrFlowsSection = ({
         >
             <div className="mb-4 rounded-lg bg-surface-muted p-3">
                 <h3 className="text-body-2 font-bold text-text-primary">{setupTitle(gcr)}</h3>
-                <SetupDetails gcr={gcr} />
+                <SetupDetails gcr={gcr} isPaired={isPaired} />
             </div>
 
-            {flows.map((flow) =>
-                renderFlow(flow, {
-                    titleBadge: <CaseHelp flow={flow} />,
-                    waitingHint:
-                        flow.meta?.trigger === "NP_PULL" && !gcr.testing ? (
-                            <PullHint url={gcr.pullUrl} />
-                        ) : undefined,
-                    onPercentChange,
-                    confirmStart,
-                })
-            )}
-
-            {counterpartFlows.length > 0 ? (
-                <>
-                    <div className="mb-3 mt-5">
-                        <h3 className="text-body-1 font-bold text-text-primary">
-                            Cases for the {otherApp} app
-                        </h3>
-                        <p className="text-body-2 text-text-secondary">
-                            Start these here to play the {otherApp} app for the other tab. Results
-                            are in that tab&apos;s report.
-                        </p>
-                    </div>
-                    {counterpartFlows.map((flow) => renderFlow(flow, { confirmStart }))}
-                </>
-            ) : null}
+            {/* the seller app's cases come first in both tabs */}
+            {gcr.role === "seller" ? [ownCases, counterpartCases] : [counterpartCases, ownCases]}
 
             <Dialog open={isSetupOpen} onOpenChange={(open) => !open && closeSetup(false)}>
                 <DialogContent aria-describedby={undefined}>
@@ -196,7 +215,7 @@ export const GcrFlowsSection = ({
                         <DialogTitle>{setupTitle(gcr)}</DialogTitle>
                     </DialogHeader>
                     <div>
-                        <SetupDetails gcr={gcr} />
+                        <SetupDetails gcr={gcr} isPaired={isPaired} />
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => closeSetup(false)}>

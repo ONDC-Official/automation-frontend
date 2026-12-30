@@ -176,6 +176,7 @@ const Scenario = () => {
             } else {
                 window.location.href = newTabUrl;
             }
+            return sessionID;
         } catch (e) {
             // A domain with a panel explains its refusals (domainPanels.ts).
             // RTK Query puts the response body on `data` (axios put it on `response.data`).
@@ -200,8 +201,9 @@ const Scenario = () => {
                     toast.info(note);
                     return;
                 }
+                let pairSessionId: string | undefined;
                 for (const side of testingPairSessions(data.domain, data.version)) {
-                    await createAndOpenSession({ ...data, ...side });
+                    pairSessionId = await createAndOpenSession({ ...data, ...side, pairSessionId });
                 }
                 return;
             }

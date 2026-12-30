@@ -28,6 +28,8 @@ export interface IFlowRunAccordionProps {
     onPercentChange?: (flowId: string, percent: number) => void;
     /** Asked when Start is pressed; the flow is not started when it resolves to false. */
     confirmStart?: () => Promise<boolean>;
+    /** The other tab's session, in which Start and Stop also run this flow (testing mode). */
+    pairSessionId?: string;
 }
 
 export interface IRenderFlowsProps {

@@ -45,6 +45,30 @@ const recordSettings = async (
   });
 };
 
+/**
+ * https://testing opens two sessions, a seller's and a buyer's. The second is created with the
+ * ID of the first, and each then names the other, so that the page can run a case in both.
+ */
+const linkPair = async (sessionId: string, session: SessionCache, pairSessionId: string) => {
+  const stored = await RedisService.getKey(pairSessionId);
+  const pair: SessionCache | undefined = stored ? JSON.parse(stored) : undefined;
+  if (
+    !pair ||
+    pair.pairSessionId ||
+    pair.domain !== session.domain ||
+    pair.version !== session.version ||
+    pair.npType === session.npType
+  ) {
+    return;
+  }
+  await RedisService.setKey(
+    pairSessionId,
+    JSON.stringify({ ...pair, pairSessionId: sessionId }),
+    SESSION_EXPIRY,
+  );
+  session.pairSessionId = pairSessionId;
+};
+
 export const createSessionService = async (
   sessionId: string,
   data: SessionCache,
@@ -106,6 +130,9 @@ export const createSessionService = async (
   };
 
   try {
+    if (data.pairSessionId) {
+      await linkPair(sessionId, finalCache, data.pairSessionId);
+    }
     await RedisService.setKey(
       sessionId,
       JSON.stringify(finalCache),

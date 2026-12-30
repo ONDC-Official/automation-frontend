@@ -112,6 +112,9 @@ function RenderFlows({ flows: allFlows, subUrl, sessionId, newSession }: IRender
     // Survives until the next Start creates a new flow — prevents resume from a stale
     // server flowMap after Clear (intermittent when a late GET reintroduces the mapping).
     const forceFreshStartFlowIdsRef = useRef<Set<string>>(new Set());
+    // The transaction each cleared flow had: another one means the flow was started again,
+    // from the other tab in testing mode.
+    const clearedTxIdsRef = useRef<Map<string, string>>(new Map());
     const [difficultyCache, setDifficultyCache] = useState<SessionCache["sessionDifficulty"]>(
         {} as SessionCache["sessionDifficulty"]
     );
@@ -148,6 +151,7 @@ function RenderFlows({ flows: allFlows, subUrl, sessionId, newSession }: IRender
         sessionFetchGenRef.current += 1;
         pendingClearedFlowIdsRef.current.clear();
         forceFreshStartFlowIdsRef.current.clear();
+        clearedTxIdsRef.current.clear();
         return () => {
             dispatch(resetFlowRuntime());
         };
@@ -304,6 +308,12 @@ function RenderFlows({ flows: allFlows, subUrl, sessionId, newSession }: IRender
                                 continue;
                             }
                             const clearedTxId = nextFlowMap[flowId];
+                            const knownTxId = clearedTxIdsRef.current.get(flowId);
+                            if (knownTxId && clearedTxId !== knownTxId) {
+                                pendingClearedFlowIdsRef.current.delete(flowId);
+                                forceFreshStartFlowIdsRef.current.delete(flowId);
+                                continue;
+                            }
                             delete nextFlowMap[flowId];
                             if (clearedTxId) {
                                 nextTransactionIds = nextTransactionIds.filter(
@@ -429,6 +439,8 @@ function RenderFlows({ flows: allFlows, subUrl, sessionId, newSession }: IRender
             sessionFetchGenRef.current += 1;
             pendingClearedFlowIdsRef.current.add(flowId);
             forceFreshStartFlowIdsRef.current.add(flowId);
+            const clearedTxId = store.getState().session.sessionData?.flowMap?.[flowId];
+            if (clearedTxId) clearedTxIdsRef.current.set(flowId, clearedTxId);
             setRequestData(SESSION_EMPTY_RECORD);
             setResponseData(SESSION_EMPTY_RECORD);
             setMetadata(SESSION_EMPTY_METADATA);
@@ -780,6 +792,7 @@ function RenderFlows({ flows: allFlows, subUrl, sessionId, newSession }: IRender
                             )}
                             activeFlow={activeFlowId}
                             unavailableReason={sessionData?.gcrUnavailable}
+                            pairSessionId={sessionData?.pairSessionId}
                             renderFlow={renderFlow}
                         />
                         {filteredFlows.map((flow) => renderFlow(flow))}
