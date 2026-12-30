@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/** GCR compliance sessions: what /gcr/sessions stores and what it locks. */
+/** GCR compliance cases in a Scenario Testing session. */
 
 // utils/axios validates these at import time and throws without them.
 for (const key of [
@@ -10,53 +10,85 @@ for (const key of [
 	"REPORTING_SERVICE",
 	"API_SERVICE_KEY",
 ]) {
-	process.env[key] = process.env[key] ?? `http://localhost/${key}`;
+	process.env[key] = `http://${key.toLowerCase().replace(/_/g, "-")}`;
 }
 process.env.API_SERVICE = "https://wb.example/api-service";
 process.env.BACKEND_URL = "https://wb.example/backend";
 process.env.GCR_CONFIG_SERVICE = "http://gcr-config";
+delete process.env.GCR_PUBLIC_API_SERVICE;
+delete process.env.GCR_SUBSCRIBER_ID;
 
-const upsertSessionInDb = vi.fn().mockResolvedValue({});
-const saveSessionSettingsInDb = vi.fn().mockResolvedValue(undefined);
 vi.mock("../services/dbService", () => ({
-	upsertSessionInDb: (...args: unknown[]) => upsertSessionInDb(...args),
-	saveSessionSettingsInDb: (...args: unknown[]) => saveSessionSettingsInDb(...args),
+	upsertSessionInDb: vi.fn().mockResolvedValue({}),
+	saveSessionSettingsInDb: vi.fn().mockResolvedValue(undefined),
+	getRawSession: vi.fn(),
 }));
 
 const get = vi.fn();
-vi.mock("../utils/axios", () => ({ default: { get: (...args: unknown[]) => get(...args) } }));
+const post = vi.fn();
+vi.mock("../utils/axios", () => ({
+	default: {
+		get: (...args: unknown[]) => get(...args),
+		post: (...args: unknown[]) => post(...args),
+	},
+}));
 
 const { RedisService } = await import("@ondc/ondc-automation-cache-lib");
-const { createGcrSession, getGcrSession, gcrStateKey, GcrRequestError, pullSessionKey } = await import(
-	"../services/gcrService"
-);
-const { updateSessionService } = await import("../services/sessionService");
+const { clearGcrDomainsCache, getGcrReport } = await import("../services/gcrService");
+const { createSessionService } = await import("../services/sessionService");
+const { getSession } = await import("../controllers/sessionController");
+const { generateReport } = await import("../controllers/flowController");
 
-const flow = (id: string, order: number, caseId: string, extra = {}) => ({
+const gcrFlow = (id: string, order: number, caseId: string, extra = {}) => ({
 	id,
-	description: `${caseId} description`,
 	sequence: [],
 	tags: ["GCR", "MANDATORY", "REPORTABLE"],
 	meta: { order, case: caseId, title: `${caseId} title`, ...extra },
 });
 
-const INPUT = {
+const FLOWS: Record<string, unknown[]> = {
+	seller: [gcrFlow("GCR_S03", 3, "S3", { trigger: "NP_PULL" }), gcrFlow("GCR_S01", 1, "S1")],
+	buyer: [gcrFlow("GCR_B01", 1, "B1")],
+};
+let gcrDown = false;
+
+const DATA = {
 	domain: "ONDC:RET10",
 	version: "1.2.5",
+	npType: "BPP",
 	subscriberUrl: "https://np.example/ondc",
-	subscriberId: "np.example",
+	usecaseId: "GROCERY",
+	env: "STAGING",
+};
+
+const create = async (overrides = {}) => {
+	await createSessionService("s1", { ...DATA, ...overrides } as any, {});
+	return JSON.parse((await RedisService.getKey("s1")) as string);
+};
+
+const call = async (handler: any, req: Record<string, unknown>) => {
+	const res: any = {};
+	res.status = vi.fn(() => res);
+	res.send = vi.fn(() => res);
+	res.json = vi.fn(() => res);
+	await handler({ headers: {}, query: {}, ...req } as any, res);
+	return res;
 };
 
 beforeEach(() => {
-	RedisService.__reset();
-	upsertSessionInDb.mockClear();
-	get.mockReset();
-	get.mockImplementation(async (url: string, config?: any) => {
+	(RedisService as any).__reset();
+	clearGcrDomainsCache();
+	gcrDown = false;
+	post.mockReset().mockResolvedValue({ status: 200, data: {} });
+	get.mockReset().mockImplementation(async (url: string, config?: any) => {
+		if (url.endsWith("/ui/flow") && !url.includes("/gcr/")) {
+			return { data: { data: { flows: [{ id: "Discovery", sequence: [], tags: ["MANDATORY"] }] } } };
+		}
+		if (gcrDown) throw new Error("GCR config is down");
 		if (url === "http://gcr-config/gcr/meta") {
 			return {
 				data: {
 					data: {
-						build: { version: "1.0.0" },
 						retailDomains: [{ key: "ONDC:RET10", version: ["1.2.5"] }],
 						unavailableDomains: [
 							{ key: "ONDC:RET12", version: "1.2.5", reason: "its spec has no catalog_rejection yet" },
@@ -67,217 +99,197 @@ beforeEach(() => {
 			};
 		}
 		if (url === "http://gcr-config/gcr/ui/flow") {
-			return {
-				data: {
-					data: {
-						flows:
-							config.params.role === "seller"
-								? [
-										flow("GCR_S03_ON_DEMAND_PULL", 3, "S3", { trigger: "NP_PULL" }),
-										flow("GCR_S01_GENERIC_FULL_CATALOG", 1, "S1"),
-									]
-								: [flow("GCR_B01_FULL_CATALOG_SEARCH", 1, "B1")],
-					},
-				},
-			};
+			return { data: { data: { flows: FLOWS[config.params.role] } } };
 		}
 		throw new Error(`unexpected GET ${url}`);
 	});
 });
 
-describe("createGcrSession", () => {
-	it("creates a seller session on the retail domain with the GCR flows", async () => {
-		const { sessionId } = await createGcrSession(
-			{ ...INPUT, role: "seller" },
-			{ userId: "asha", orgId: "org-1" },
-			{}
-		);
-
-		const stored = JSON.parse(RedisService.__store.get(sessionId));
-		expect(stored).toMatchObject({
-			npType: "BPP",
-			domain: "ONDC:RET10",
-			version: "1.2.5",
-			usecaseId: "GCR_SELLER",
-			userId: "asha",
-			orgId: "org-1",
-			sessionDifficulty: { gcrMode: true, useGzip: false, protocolValidations: true },
-		});
-		expect(JSON.parse(RedisService.__store.get(gcrStateKey(sessionId)))).toMatchObject({
-			role: "seller",
-			testBuyerId: "gcr-test-buyer.wb.example",
-			// catalog_rejection is the domain's: where its spec puts the errors
-			catalogRejectionErrors: "errors",
-			userId: "asha",
-			orgId: "org-1",
-		});
-		expect(Object.keys(stored.flowConfigs)).toHaveLength(2);
-		expect(upsertSessionInDb).toHaveBeenCalledWith(
-			sessionId,
-			expect.objectContaining({
-				sessionType: "GCR_COMPLIANCE",
-				usecaseId: "GCR_SELLER",
-				orgId: "org-1",
-			})
-		);
-	});
-
-	it("turns gzip on for a buyer app and marks it a BAP", async () => {
-		const { sessionId } = await createGcrSession({ ...INPUT, role: "buyer" }, {}, {});
-
-		const stored = JSON.parse(RedisService.__store.get(sessionId));
-		expect(stored.npType).toBe("BAP");
-		expect(stored.usecaseId).toBe("GCR_BUYER");
-		// L1 for buyer apps too: ONIX's GCR mode checks what GCR adds with GCR's rules
-		expect(stored.sessionDifficulty).toMatchObject({
-			gcrMode: true,
-			useGzip: true,
-			protocolValidations: true,
+describe("creating a session", () => {
+	it("adds the seller cases after the domain's flows, in sheet order", async () => {
+		const session = await create();
+		expect(Object.keys(session.flowConfigs)).toEqual(["Discovery", "GCR_S01", "GCR_S03"]);
+		expect(session).toMatchObject({ usecaseId: "GROCERY", npType: "BPP" });
+		expect(session.sessionDifficulty).not.toHaveProperty("gcrMode");
+		expect(session.flowConfigs.GCR_S03.title).toBe("S3 · S3 title");
+		expect(session.flowConfigs.GCR_S03.meta).toEqual({
+			order: 3,
+			case: "S3",
+			title: "S3 title",
+			trigger: "NP_PULL",
+			gcr: {
+				role: "seller",
+				gcrSubscriberId: "wb.example",
+				gcrUrl: "https://wb.example/api-service/ONDC:RET10/1.2.5/buyer",
+				pullUrl: "https://wb.example/api-service/ONDC:RET10/1.2.5/gcr/mgmt/api/v1/catalog/pull",
+				testBuyerId: "gcr-test-buyer.wb.example",
+				catalogRejectionErrors: "errors",
+			},
 		});
 	});
 
-	it("keeps its GCR state when a flow run rewrites the session", async () => {
-		const { sessionId } = await createGcrSession(
-			{ ...INPUT, role: "seller" },
-			{ userId: "asha", orgId: "org-1" },
-			{}
-		);
-		// the API service keeps only the session fields it knows
-		const { userId, orgId, activeStep, ...known } = JSON.parse(RedisService.__store.get(sessionId));
-		await RedisService.setKey(sessionId, JSON.stringify(known));
+	it("links the two sessions of https://testing to each other, and nothing else", async () => {
+		const read = async (id: string) => JSON.parse((await RedisService.getKey(id)) as string);
+		const make = async (id: string, overrides = {}) => {
+			await createSessionService(id, { ...DATA, ...overrides } as any, {});
+			return (await read(id)).pairSessionId;
+		};
+		expect(await make("seller")).toBeUndefined();
+		// same app, another version, or a session that does not exist
+		expect(await make("x1", { pairSessionId: "seller" })).toBeUndefined();
+		expect(await make("x2", { npType: "BAP", version: "1.2.0", pairSessionId: "seller" })).toBeUndefined();
+		expect(await make("x3", { npType: "BAP", pairSessionId: "gone" })).toBeUndefined();
 
-		const session = await getGcrSession(sessionId);
-		expect(session.loggedIn).toBe(true);
-		expect(session.cases).toHaveLength(2);
+		expect(await make("buyer", { npType: "BAP", pairSessionId: "seller" })).toBe("seller");
+		expect((await read("seller")).pairSessionId).toBe("buyer");
+		// a linked session is not taken over
+		expect(await make("x4", { npType: "BAP", pairSessionId: "seller" })).toBeUndefined();
+		expect((await read("seller")).pairSessionId).toBe("buyer");
 	});
 
-	it("gives each session its own ID", async () => {
-		const first = await createGcrSession({ ...INPUT, role: "seller" }, {}, {});
-		const second = await createGcrSession({ ...INPUT, role: "buyer" }, {}, {});
-		expect(first.sessionId).not.toBe(second.sessionId);
+	it("adds the buyer cases for a buyer app", async () => {
+		const session = await create({ npType: "BAP" });
+		expect(Object.keys(session.flowConfigs)).toEqual(["Discovery", "GCR_B01"]);
+		expect(session.flowConfigs.GCR_B01.meta.gcr).toMatchObject({
+			role: "buyer",
+			gcrUrl: "https://wb.example/api-service/ONDC:RET10/1.2.5/seller",
+		});
+		expect(session.flowConfigs.GCR_B01.meta.gcr).not.toHaveProperty("pullUrl");
+	});
+
+	// each tab also holds the other app's cases, to play that app for the other tab
+	it.each([
+		["BPP", "seller", ["Discovery", "GCR_S01", "GCR_S03", "GCR_B01"]],
+		["BAP", "buyer", ["Discovery", "GCR_B01", "GCR_S01", "GCR_S03"]],
+	])("testing mode: %s at /%s has the cases of both apps", async (npType, side, flows) => {
+		const session = await create({
+			npType,
+			subscriberUrl: `https://wb.example/api-service/ONDC:RET10/1.2.5/${side}`,
+		});
+		expect(Object.keys(session.flowConfigs)).toEqual(flows);
+		const [seller, buyer] = ["GCR_S01", "GCR_B01"].map((id) => session.flowConfigs[id].meta.gcr);
+		expect([seller.role, buyer.role]).toEqual(["seller", "buyer"]);
+		expect([seller.testing, buyer.testing]).toEqual([true, true]);
+		// only the side that acts as the GCR sends the test buyer's rejection
+		expect(seller.testBuyerUri).toBe(
+			npType === "BPP" ? "https://wb.example/api-service/ONDC:RET10/1.2.5/buyer" : undefined,
+		);
+		expect(buyer.testBuyerUri).toBeUndefined();
 	});
 
 	it.each([
-		["an unknown role", { ...INPUT, role: "gateway" }],
-		["a domain without GCR flows", { ...INPUT, domain: "ONDC:TRV11", role: "seller" }],
-		["a subscriber URL that is not a URL", { ...INPUT, subscriberUrl: "np.example", role: "seller" }],
-		["a seller app without a subscriber ID", { ...INPUT, subscriberId: " ", role: "seller" }],
-	])("rejects %s", async (_name, input) => {
-		await expect(createGcrSession(input, {}, {})).rejects.toMatchObject({ status: 400 });
+		["a domain GCR cannot run on", { domain: "ONDC:RET12" }],
+		["a domain that is not retail", { domain: "ONDC:TRV11" }],
+	])("adds none for %s", async (_, overrides) => {
+		expect(Object.keys((await create(overrides)).flowConfigs)).toEqual(["Discovery"]);
 	});
 
-	it("says why a deployed domain cannot be tested yet", async () => {
-		await expect(
-			createGcrSession({ ...INPUT, domain: "ONDC:RET12", role: "seller" }, {}, {})
-		).rejects.toMatchObject({
-			status: 400,
-			message: "GCR compliance is not available for ONDC:RET12 1.2.5: its spec has no catalog_rejection yet",
-		});
-	});
-});
-
-describe("a https://testing session", () => {
-	const TESTING = { ...INPUT, subscriberUrl: "https://testing", subscriberId: undefined };
-	const read = (key: string) => JSON.parse(RedisService.__store.get(key));
-
-	it("tests a seller app played by a second workbench session", async () => {
-		const { sessionId } = await createGcrSession({ ...TESTING, role: "seller" }, {}, {});
-
-		const { testingPartner } = await getGcrSession(sessionId);
-		// each session is addressed by the URL the other one calls
-		expect(read(sessionId).subscriberUrl).toBe(
-			"https://wb.example/api-service/ONDC:RET10/1.2.5/seller"
-		);
-		expect(testingPartner).toMatchObject({
-			npType: "BAP",
-			subscriberUrl: "https://wb.example/api-service/ONDC:RET10/1.2.5/buyer",
-		});
-		expect(read(testingPartner!.sessionId)).toMatchObject({
-			npType: "BAP",
-			usecaseId: "GCR_SELLER",
-			subscriberUrl: testingPartner!.subscriberUrl,
-			sessionDifficulty: { gcrMode: false, protocolValidations: false },
-		});
-		expect(Object.keys(read(testingPartner!.sessionId).flowConfigs)).toHaveLength(2);
-		// the partner's mock builds the seller's payloads from the same GCR state
-		expect(read(gcrStateKey(testingPartner!.sessionId))).toMatchObject({
-			role: "seller",
-			testBuyerId: "gcr-test-buyer.wb.example",
-		});
-		expect(read(gcrStateKey(sessionId)).testBuyerUri).toBe(testingPartner!.subscriberUrl);
+	it("gives up on a config service that hangs", async () => {
+		await create();
+		const gcrCalls = get.mock.calls.filter(([url]) => url.includes("/gcr/"));
+		expect(gcrCalls).toHaveLength(2);
+		for (const [, config] of gcrCalls) expect(config.timeout).toBe(5_000);
 	});
 
-	it("tests a buyer app the same way", async () => {
-		const { sessionId } = await createGcrSession({ ...TESTING, role: "buyer" }, {}, {});
-		const { testingPartner, subscriberUrl } = await getGcrSession(sessionId);
-		expect(subscriberUrl).toMatch(/\/buyer$/);
-		expect(testingPartner).toMatchObject({ npType: "BPP" });
-		expect(testingPartner!.subscriberUrl).toMatch(/\/seller$/);
-	});
-
-	it("is not created for a real subscriber URL", async () => {
-		const { sessionId } = await createGcrSession({ ...INPUT, role: "seller" }, {}, {});
-		expect((await getGcrSession(sessionId)).testingPartner).toBeNull();
+	it("still creates the session when the GCR cases cannot be read", async () => {
+		gcrDown = true;
+		expect(Object.keys((await create()).flowConfigs)).toEqual(["Discovery"]);
 	});
 });
 
-describe("getGcrSession", () => {
-	it("lists the cases in sheet order with what the participant must configure", async () => {
-		const { sessionId } = await createGcrSession({ ...INPUT, role: "seller" }, {}, {});
+describe("GET /sessions", () => {
+	const read = async () => (await call(getSession, { query: { session_id: "s1" } })).send.mock.calls[0][0];
 
-		const session = await getGcrSession(sessionId);
-
-		expect(session.cases.map((c) => c.caseId)).toEqual(["S1", "S3"]);
-		expect(session.cases[1]).toMatchObject({ mandatory: true, trigger: "NP_PULL" });
-		expect(session.loggedIn).toBe(false);
-		expect(session.identity.gcrSubscriberId).toBe("wb.example");
-		expect(session.identity.gcrUrl).toBe(
-			"https://wb.example/api-service/ONDC:RET10/1.2.5/buyer"
-		);
-		// served by the API service, the only service participants call
-		expect(session.identity.pullUrl).toBe(
-			"https://wb.example/api-service/ONDC:RET10/1.2.5/gcr/mgmt/api/v1/catalog/pull"
-		);
-		// the signer and the version in the pull URL pick the session; the mock service
-		// reads the versioned key, and the domain-only one when the URL has no version
-		expect(pullSessionKey("np.example", "ONDC:RET10", "1.2.5")).toBe("GCR_PULL_NP_np.example|ONDC:RET10|1.2.5");
-		for (const key of [pullSessionKey("np.example", "ONDC:RET10", "1.2.5"), pullSessionKey("np.example", "ONDC:RET10")]) {
-			expect(await RedisService.getKey(key)).toBe(JSON.stringify(sessionId));
-		}
+	it("says why a retail domain has no GCR cases", async () => {
+		await create({ domain: "ONDC:RET12" });
+		expect((await read()).gcrUnavailable).toBe("its spec has no catalog_rejection yet");
 	});
 
-	it("needs a user and an organisation to count as logged in", async () => {
-		const { sessionId } = await createGcrSession(
-			{ ...INPUT, role: "buyer" },
-			{ userId: "asha", orgId: "org-1" },
-			{}
-		);
-		const session = await getGcrSession(sessionId);
-		expect(session.loggedIn).toBe(true);
-		expect(session.identity.gcrUrl).toMatch(/\/seller$/);
-		expect(session.identity.pullUrl).toBeUndefined();
+	it("says to start a new session when this one is from before GCR", async () => {
+		gcrDown = true;
+		await create();
+		gcrDown = false;
+		expect((await read()).gcrUnavailable).toContain("Start a new session");
 	});
 
-	it("answers 404 for a session that is not a GCR session", async () => {
-		RedisService.__store.set("plain", JSON.stringify({ npType: "BAP" }));
-		await expect(getGcrSession("plain")).rejects.toBeInstanceOf(GcrRequestError);
-		await expect(getGcrSession("missing")).rejects.toMatchObject({ status: 404 });
+	it("does not ask a config service that is down on every read", async () => {
+		gcrDown = true;
+		await create();
+		get.mockClear();
+		expect(await read()).not.toHaveProperty("gcrUnavailable");
+		await read();
+		expect(get).toHaveBeenCalledTimes(1);
+	});
+
+	it("adds nothing for a Protocol Playground session", async () => {
+		const session = await create({ domain: "ONDC:RET12" });
+		await RedisService.setKey("s1", JSON.stringify({ ...session, usecaseId: "PLAYGROUND-FLOW" }));
+		expect(await read()).not.toHaveProperty("gcrUnavailable");
+	});
+
+	it.each([
+		["the session has them", {}],
+		["the domain is not retail", { domain: "ONDC:TRV11" }],
+	])("adds nothing when %s", async (_, overrides) => {
+		await create(overrides);
+		expect(await read()).not.toHaveProperty("gcrUnavailable");
 	});
 });
 
-describe("settings of a GCR session", () => {
-	it("cannot be changed", async () => {
-		const { sessionId } = await createGcrSession({ ...INPUT, role: "buyer" }, {}, {});
+describe("POST /flow/report", () => {
+	const report = async () => {
+		await call(generateReport, { query: { sessionId: "s1" }, body: { Discovery: ["p1"] } });
+		return post.mock.calls[0][1];
+	};
 
-		await updateSessionService(
-			sessionId,
-			{ sessionDifficulty: { gcrMode: false, useGzip: false } as any, activeFlow: "X" },
-			{}
-		);
+	it("sends the app's own GCR cases and the pull request with the normal body", async () => {
+		const session = await create({
+			subscriberUrl: "https://wb.example/api-service/ONDC:RET10/1.2.5/seller",
+		});
+		session.flowConfigs.GCR_S03.meta.pull = { signatureValid: true, errors: [], transactionId: "t3" };
+		await RedisService.setKey("s1", JSON.stringify(session));
+		expect(await report()).toEqual({
+			Discovery: ["p1"],
+			gcr: {
+				role: "seller",
+				gcrSubscriberId: "wb.example",
+				testBuyerId: "gcr-test-buyer.wb.example",
+				pull: { signatureValid: true, errors: [], transactionId: "t3" },
+				cases: [
+					{ flowId: "GCR_S01", caseId: "S1", title: "S1 title", mandatory: true },
+					{ flowId: "GCR_S03", caseId: "S3", title: "S3 title", mandatory: true },
+				],
+			},
+		});
+	});
 
-		const stored = JSON.parse(RedisService.__store.get(sessionId));
-		expect(stored.sessionDifficulty).toMatchObject({ gcrMode: true, useGzip: true });
-		expect(stored.activeFlow).toBe("X");
-		expect(saveSessionSettingsInDb).not.toHaveBeenCalled();
+	it("leaves the body alone without GCR cases", async () => {
+		await create({ domain: "ONDC:TRV11" });
+		expect(await report()).toEqual({ Discovery: ["p1"] });
+	});
+
+	it("fails when the session cannot be read, instead of leaving its GCR cases out", async () => {
+		const res = await call(generateReport, { query: { sessionId: "s1" }, body: { GCR_S01: ["p1"] } });
+		expect(res.status).toHaveBeenCalledWith(500);
+		expect(post).not.toHaveBeenCalled();
+	});
+});
+
+describe("getGcrReport", () => {
+	it("still opens a report made on the former GCR page", async () => {
+		get.mockResolvedValue({
+			status: 200,
+			data: { summary: { verdict: "COMPLIANT" }, createdAt: "2026-12-09", html: "<p/>" },
+		});
+		expect(await getGcrReport("GCR-RET10-20261209-abc123")).toMatchObject({
+			verdict: "COMPLIANT",
+			html: "<p/>",
+		});
+	});
+
+	it("is not found for an unknown or malformed ID", async () => {
+		get.mockResolvedValue({ status: 404, data: {} });
+		await expect(getGcrReport("GCR-RET10-20261209-zzzzzz")).rejects.toThrow("Report not found");
+		await expect(getGcrReport("../sessions")).rejects.toThrow("Report not found");
 	});
 });

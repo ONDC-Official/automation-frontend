@@ -15,30 +15,36 @@ export type SessionDifficulty = {
     useCare?: boolean;
     useTunnelForFIS?: boolean;
     useGzip: boolean;
-    /** GCR compliance session: the workbench acts as the GCR. Set by /gcr/sessions only. */
-    gcrMode?: boolean;
 };
 
 export type GcrRole = "seller" | "buyer";
 
-export type GcrCase = {
-    flowId: string;
-    /** Number in the test-case sheet, e.g. "S1". */
-    caseId: string;
-    title: string;
-    description: string;
-    order: number;
-    mandatory: boolean;
-    /** "NP_PULL": the participant starts the case by calling the pull URL. */
-    trigger?: string;
+/** What a GCR case needs beyond a normal flow (see services/gcrService.ts). */
+export type GcrFlowData = {
+    /** The app the case is for. */
+    role: GcrRole;
+    gcrSubscriberId: string;
+    /** Where the app calls the workbench, acting as the GCR. */
+    gcrUrl: string;
+    /** On-demand pull (S3), seller apps only. */
+    pullUrl?: string;
+    /** Stands for a buyer app in the buyer-specific cases (S2, S9). */
+    testBuyerId: string;
+    testBuyerUri?: string;
+    /** Where the domain's catalog_rejection carries its errors, from its deployed spec. */
+    catalogRejectionErrors?: "message.errors" | "errors";
+    /** https://testing: the workbench plays the app too. */
+    testing?: boolean;
 };
 
-/** The last on-demand pull request a seller app sent (S3), kept as evidence. */
+/** The last on-demand pull request a seller app sent (S3), written by the mock service. */
 export type GcrPullRequest = {
     receivedAt: string;
     subscriberId?: string;
     ukId?: string;
     signatureValid: boolean;
+    /** https://testing: the workbench started the case itself, no request was sent. */
+    simulated?: boolean;
     body: unknown;
     errors: string[];
     /** Set when the request was accepted and started the case. */
@@ -46,36 +52,18 @@ export type GcrPullRequest = {
     transactionId?: string;
 };
 
-export type GcrTestingPartner = {
-    sessionId: string;
-    subscriberUrl: string;
-    npType: "BAP" | "BPP";
-};
-
-/** State of a GCR compliance session, stored under its own key (see services/gcrService.ts). */
-export type GcrSessionData = {
-    role: GcrRole;
-    /** The seller app's subscriber ID: its signature picks the session of an on-demand pull (S3). */
-    npSubscriberId?: string;
-    /** Stands for a buyer app in the buyer-specific cases (S2, S9). */
-    testBuyerId: string;
-    testBuyerUri?: string;
-    /**
-     * Where the domain's catalog_rejection carries its errors: "message.errors", or
-     * "errors" at the top. catalog_rejection is the domain's, read from its deployed spec.
-     */
-    catalogRejectionErrors?: "message.errors" | "errors";
-    /** The test cases, kept here because flowConfigs only keeps what the flow runner knows. */
-    cases: GcrCase[];
-    pull?: GcrPullRequest;
-    /** Testing session: the workbench session that plays the participant. */
-    testingPartner?: GcrTestingPartner;
-    /** Who runs the session; a report needs both. */
-    userId?: string;
-    orgId?: string;
-    /** The last evaluation (see services/gcrReportService.ts). */
-    evaluation?: unknown;
-    reports?: { reportId: string; verifyPath: string; createdAt: string }[];
+export type GcrFlow = Flow & {
+    tags?: string[];
+    meta?: {
+        order?: number;
+        /** Number in the test-case sheet, e.g. "S1". */
+        case?: string;
+        title?: string;
+        /** "NP_PULL": the app's pull request sends the first call. */
+        trigger?: string;
+        gcr?: GcrFlowData;
+        pull?: GcrPullRequest;
+    };
 };
 
 export type Expectation = {
@@ -125,6 +113,8 @@ export interface SessionCache {
     userId?: string;
     /** NP Portal organisation the session is run for (Login via ONDC only). */
     orgId?: string;
+    /** `https://testing`: the session of the other tab, which plays the other app. */
+    pairSessionId?: string;
     // FLOWGEN: the four FD fields below are added to the session in Redis. The Go plugin's
     // UpdateSessionCache must keep them (fixed in beckn-plugins sessioncache.go, see FLOWGEN there).
     /** FD: the participant's capability declaration, as given when the session was created. */

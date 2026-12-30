@@ -1,67 +1,27 @@
-import { randomUUID } from "crypto";
-import { RedisService } from "@ondc/ondc-automation-cache-lib";
 import logger from "@ondc/automation-logger";
 import axios from "../utils/axios";
 import { Flow } from "../interfaces/flowConfigData";
-import {
-	GcrCase,
-	GcrRole,
-	GcrSessionData,
-	GcrTestingPartner,
-	SessionCache,
-} from "../interfaces/newSessionData";
-import { upsertSessionInDb } from "./dbService";
-import { SessionOwner } from "./sessionOwnerService";
+import { GcrFlow, GcrFlowData, GcrRole, SessionCache } from "../interfaces/newSessionData";
 
 /**
- * GCR compliance sessions.
+ * GCR compliance cases in Scenario Testing.
  *
- * The workbench acts as the GCR and runs the GCR test cases against a network
- * participant. A GCR session is a normal session on the participant's retail
- * domain (so ONIX, schemas and routing are the usual ones) whose flows come from
- * the separate, domain-agnostic GCR build, picked by its use case.
+ * In a GCR case the workbench acts as the GCR (Global Cache Repository) against the
+ * session's app. The cases are flows like the domain's own: they are added to the session
+ * when it is created and run through the same APIs. They come from their own build, shared
+ * by every retail domain, and their flow IDs (GCR_S.. for seller apps, GCR_B.. for buyer
+ * apps) tell the API and mock services to act as the GCR.
  */
 
-export const SESSION_EXPIRY = 3600 * 24 * 4;
+const RETAIL_DOMAIN = /^ONDC:RET/;
+const DOMAINS_TTL_MS = 60_000;
+/** A session is created and read without GCR when the config service does not answer in time. */
+const CONFIG_TIMEOUT_MS = 5_000;
+const RETRY_AFTER_MS = 10_000;
+const PLAYGROUND_USECASE = "PLAYGROUND-FLOW";
+export const GCR_PULL_PATH = "/gcr/mgmt/api/v1/catalog/pull";
 
-export const GCR_USECASES: Record<GcrRole, string> = {
-	seller: "GCR_SELLER",
-	buyer: "GCR_BUYER",
-};
-
-export class GcrRequestError extends Error {
-	constructor(
-		public status: number,
-		message: string,
-		public code?: string,
-	) {
-		super(message);
-		this.name = "GcrRequestError";
-	}
-}
-
-type GcrFlow = Flow & {
-	description?: string;
-	tags?: string[];
-	meta?: {
-		order?: number;
-		case?: string;
-		title?: string;
-		trigger?: string;
-	};
-};
-
-export interface GcrRetailDomain {
-	key: string;
-	version: string[];
-}
-
-/** A deployed retail domain/version GCR cannot run yet, and why (shown greyed out). */
-export interface GcrUnavailableDomain {
-	key: string;
-	version: string;
-	reason: string;
-}
+export const isGcrFlow = (flowId: string) => flowId.startsWith("GCR_");
 
 const configService = () =>
 	(process.env.GCR_CONFIG_SERVICE || process.env.CONFIG_SERVICE) as string;
@@ -72,7 +32,7 @@ const trimSlash = (url: string) => url.replace(/\/+$/, "");
 const publicApiService = () =>
 	trimSlash((process.env.GCR_PUBLIC_API_SERVICE || process.env.API_SERVICE) as string);
 
-/** The ID the mock signs with, which is the GCR's ID for the test. */
+/** The ID the workbench signs with, which is the GCR's ID for the test. */
 export const gcrSubscriberId = () => {
 	// set where the API service signs with an ID that is not its public host
 	if (process.env.GCR_SUBSCRIBER_ID) return process.env.GCR_SUBSCRIBER_ID;
@@ -80,318 +40,195 @@ export const gcrSubscriberId = () => {
 	return apiService.split("//")[1]?.split("/")[0] ?? apiService;
 };
 
-/**
- * The subscriber URL that asks for a testing session, as in scenario testing:
- * the workbench plays the participant too, from a second session.
- */
-export const isTestingSubscriberUrl = (url: string) =>
-	/^https?:\/\/testing$/i.test(url.trim());
+interface GcrDomains {
+	available: { key: string; version: string[] }[];
+	unavailable: { key: string; version: string; reason: string }[];
+	catalogRejectionErrors: Record<string, GcrFlowData["catalogRejectionErrors"]>;
+}
 
-/** The workbench's own endpoint for a domain: "seller" is its seller app, "buyer" its buyer app. */
-const workbenchUrl = (domain: string, version: string, side: "seller" | "buyer") =>
-	`${publicApiService()}/${domain}/${version}/${side}`;
+let cachedDomains: { at: number; domains: GcrDomains } | undefined;
 
-/**
- * The retail domains GCR offers, worked out by the config service from what each
- * domain/version's deployed spec supports, and those it cannot offer yet.
- */
-export const getGcrDomains = async () => {
-	const response = await axios.get(`${configService()}/gcr/meta`);
+/** What GCR can run, worked out by the config service from each domain's deployed spec. */
+const getGcrDomains = async (): Promise<GcrDomains> => {
+	// sessions are read every few seconds while a page is open
+	if (cachedDomains && Date.now() - cachedDomains.at < DOMAINS_TTL_MS) {
+		return cachedDomains.domains;
+	}
+	const response = await axios.get(`${configService()}/gcr/meta`, {
+		timeout: CONFIG_TIMEOUT_MS,
+	});
 	const data = response.data?.data ?? {};
-	return {
-		domains: (data.retailDomains ?? []) as GcrRetailDomain[],
-		unavailable: (data.unavailableDomains ?? []) as GcrUnavailableDomain[],
-		catalogRejectionErrors: (data.catalogRejectionErrors ?? {}) as Record<
-			string,
-			GcrSessionData["catalogRejectionErrors"]
-		>,
-		build: { version: data.build?.version as string | undefined },
+	const domains: GcrDomains = {
+		available: data.retailDomains ?? [],
+		unavailable: data.unavailableDomains ?? [],
+		catalogRejectionErrors: data.catalogRejectionErrors ?? {},
 	};
+	cachedDomains = { at: Date.now(), domains };
+	return domains;
+};
+
+/** When reading the domains for a session last failed: pages read sessions every few seconds. */
+let domainsFailedAt: number | undefined;
+
+export const clearGcrDomainsCache = () => {
+	cachedDomains = undefined;
+	domainsFailedAt = undefined;
+};
+
+const isAvailable = ({ available }: GcrDomains, domain: string, version: string) =>
+	available.some((d) => d.key === domain && d.version.includes(version));
+
+type SessionTarget = Pick<SessionCache, "domain" | "version" | "npType" | "subscriberUrl">;
+
+/** The role of the app the session tests. */
+const roleOf = (npType: string): GcrRole => (npType === "BPP" ? "seller" : "buyer");
+
+const otherRole = (role: GcrRole): GcrRole => (role === "seller" ? "buyer" : "seller");
+
+const hostOf = (url: string) => {
+	try {
+		return new URL(url).host;
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * https://testing: the page opens two sessions whose apps are the workbench's own seller
+ * and buyer endpoints, so that each plays the other's app.
+ */
+const isTestingSession = ({ domain, version, npType, subscriberUrl }: SessionTarget) => {
+	const host = hostOf(subscriberUrl);
+	const ownHosts = [publicApiService(), process.env.API_SERVICE as string].map(hostOf);
+	return (
+		host !== undefined &&
+		ownHosts.includes(host) &&
+		trimSlash(subscriberUrl).endsWith(`/${domain}/${version}/${roleOf(npType)}`)
+	);
 };
 
 const fetchGcrFlows = async (role: GcrRole): Promise<GcrFlow[]> => {
 	const response = await axios.get(`${configService()}/gcr/ui/flow`, {
 		params: { role },
+		timeout: CONFIG_TIMEOUT_MS,
 	});
 	return response.data?.data?.flows ?? [];
 };
 
-export interface CreateGcrSessionInput {
-	domain?: string;
-	version?: string;
-	subscriberUrl?: string;
-	/** Needed for a seller app: see pullSessionKey. */
-	subscriberId?: string;
-	role?: string;
-}
+/** "S1 · Generic full catalogue": the page falls back to the flow ID without a title. */
+const caseTitle = ({ title, meta }: GcrFlow): string | undefined =>
+	[meta?.case, meta?.title ?? title].filter(Boolean).join(" · ") || undefined;
 
-export const createGcrSession = async (
-	input: CreateGcrSessionInput,
-	owner: SessionOwner,
+/**
+ * The GCR cases to add to a new session: those for its app and, in testing mode, those for
+ * the other app, which it plays for the session in the other tab. None when GCR cannot run on
+ * the domain, or when the cases cannot be read: the domain's own flows do not depend on them.
+ */
+export const gcrFlowsFor = async (session: SessionTarget, loggerMeta: any): Promise<Flow[]> => {
+	const { domain, version, npType } = session;
+	if (!RETAIL_DOMAIN.test(domain)) return [];
+	try {
+		const domains = await getGcrDomains();
+		if (!isAvailable(domains, domain, version)) return [];
+
+		const ownRole = roleOf(npType);
+		const testing = isTestingSession(session);
+		const endpoint = `${publicApiService()}/${domain}/${version}`;
+		const rejectionErrors = domains.catalogRejectionErrors[`${domain}@${version}`];
+		const flowsOf = async (role: GcrRole): Promise<Flow[]> => {
+			const gcr: GcrFlowData = {
+				role,
+				gcrSubscriberId: gcrSubscriberId(),
+				// the app calls the side of the workbench opposite to its own
+				gcrUrl: `${endpoint}/${otherRole(role)}`,
+				testBuyerId: `gcr-test-buyer.${gcrSubscriberId()}`,
+				...(role === "seller" ? { pullUrl: `${endpoint}${GCR_PULL_PATH}` } : {}),
+				...(rejectionErrors ? { catalogRejectionErrors: rejectionErrors } : {}),
+				...(testing ? { testing } : {}),
+				// a catalog_rejection "from the test buyer" must reach the session that plays it
+				...(testing && role === "seller" && role === ownRole
+					? { testBuyerUri: `${endpoint}/buyer` }
+					: {}),
+			};
+			return (await fetchGcrFlows(role))
+				.map((flow) => ({ ...flow, title: caseTitle(flow), meta: { ...flow.meta, gcr } }))
+				.sort((a, b) => (a.meta.order ?? 0) - (b.meta.order ?? 0));
+		};
+
+		const roles = testing ? [ownRole, otherRole(ownRole)] : [ownRole];
+		return (await Promise.all(roles.map(flowsOf))).flat();
+	} catch (e) {
+		logger.error("Creating the session without GCR cases", loggerMeta, e);
+		return [];
+	}
+};
+
+/** Why a retail session has no GCR cases; undefined when it has them or GCR is not for it. */
+export const gcrUnavailableReason = async (
+	session: SessionCache,
 	loggerMeta: any,
-) => {
-	const { domain, version, role } = input;
-	const enteredUrl = input.subscriberUrl?.trim();
-	if (role !== "seller" && role !== "buyer") {
-		throw new GcrRequestError(400, "role must be seller or buyer");
+): Promise<string | undefined> => {
+	const { domain, version, flowConfigs, usecaseId } = session;
+	// a Protocol Playground session runs the playground's own flow only
+	if (usecaseId === PLAYGROUND_USECASE) return undefined;
+	if (!RETAIL_DOMAIN.test(domain ?? "") || Object.keys(flowConfigs ?? {}).some(isGcrFlow)) {
+		return undefined;
 	}
-	if (!domain || !version || !enteredUrl) {
-		throw new GcrRequestError(
-			400,
-			"domain, version and subscriberUrl are required",
-		);
-	}
-	if (!/^https?:\/\//i.test(enteredUrl)) {
-		throw new GcrRequestError(400, "subscriberUrl must be an http(s) URL");
-	}
-	// In a testing session the participant is the workbench's own app of that role.
-	const testing = isTestingSubscriberUrl(enteredUrl);
-	const subscriberUrl = testing ? workbenchUrl(domain, version, role) : enteredUrl;
-	const npSubscriberId = testing ? gcrSubscriberId() : input.subscriberId?.trim();
-	if (role === "seller" && !npSubscriberId) {
-		throw new GcrRequestError(400, "subscriberId is required for a seller app");
-	}
-	if (npSubscriberId && !/^[A-Za-z0-9._:-]+$/.test(npSubscriberId)) {
-		throw new GcrRequestError(400, "subscriberId is not a valid subscriber ID");
-	}
-	const { domains, unavailable, catalogRejectionErrors } = await getGcrDomains();
-	const supported = domains.some(
-		(d) => d.key === domain && d.version.includes(version),
-	);
-	if (!supported) {
-		const reason = unavailable.find((d) => d.key === domain && d.version === version)?.reason;
-		throw new GcrRequestError(
-			400,
-			`GCR compliance is not available for ${domain} ${version}${reason ? `: ${reason}` : ""}`,
-		);
-	}
-
-	const flows = await fetchGcrFlows(role);
-	const flowConfigs: Record<string, Flow> = {};
-	for (const flow of flows) {
-		flowConfigs[flow.id] = flow;
-	}
-
-	const sessionId = randomUUID();
-	const session: SessionCache = {
-		transactionIds: [],
-		flowMap: {},
-		// a seller app is a BPP, a buyer app a BAP
-		npType: role === "seller" ? "BPP" : "BAP",
-		domain,
-		version,
-		subscriberUrl,
-		env: owner.userId ? "LOGGED-IN" : "STAGING",
-		usecaseId: GCR_USECASES[role],
-		sessionDifficulty: {
-			sensitiveTTL: true,
-			useGateway: false,
-			stopAfterFirstNack: true,
-			// L1 for buyer and seller apps alike. In GCR mode ONIX checks what GCR adds
-			// (catalog_full auto, feature discovery, catalog_rejection) with GCR's own
-			// rules and the domain's L1 with the rest, which predates GCR.
-			protocolValidations: true,
-			timeValidations: true,
-			headerValidaton: true,
-			// the GCR sends gzipped catalogues to buyer apps
-			useGzip: role === "buyer",
-			gcrMode: true,
-		},
-		flowConfigs,
-		activeFlow: null,
-		activeStep: 0,
-		userId: owner.userId,
-		orgId: owner.orgId,
-	};
-	const testBuyerId = `gcr-test-buyer.${gcrSubscriberId()}`;
-	const rejectionErrors = catalogRejectionErrors[`${domain}@${version}`];
-	const testingPartner = testing
-		? await createTestingPartner(session, role, testBuyerId, rejectionErrors)
-		: undefined;
-	const gcr: GcrSessionData = {
-		role,
-		...(rejectionErrors ? { catalogRejectionErrors: rejectionErrors } : {}),
-		...(npSubscriberId ? { npSubscriberId } : {}),
-		testBuyerId,
-		cases: toGcrCases(flows),
-		// the partner's URL: a catalog_rejection "from the test buyer" must reach it
-		...(testingPartner ? { testingPartner, testBuyerUri: testingPartner.subscriberUrl } : {}),
-		userId: owner.userId,
-		orgId: owner.orgId,
-	};
-
-	await RedisService.setKey(sessionId, JSON.stringify(session), SESSION_EXPIRY);
-	await saveGcrState(sessionId, gcr);
-	if (role === "seller" && npSubscriberId) {
-		// the seller app's newest session for the domain and version takes its pull requests
-		await registerPullSession(npSubscriberId, domain, version, sessionId);
-	}
-
-	upsertSessionInDb(sessionId, {
-		userId: owner.userId,
-		orgId: owner.orgId,
-		npType: session.npType,
-		npId: subscriberUrl,
-		usecaseId: session.usecaseId,
-		domain,
-		version,
-		settings: session.sessionDifficulty,
-		sessionType: "GCR_COMPLIANCE",
-	}).catch((e) => logger.error("DB session upsert failed", loggerMeta, e));
-
-	logger.info("GCR session created", loggerMeta, { sessionId, role, domain, testing });
-	return { sessionId, subscriberUrl, role, testingPartner: testingPartner ?? null };
-};
-
-/**
- * The other half of a testing session: the same cases seen from the
- * participant's side, so the mock sends the participant's calls. It is a plain
- * session (no GCR mode) that talks to the workbench's GCR side.
- */
-const createTestingPartner = async (
-	gcrSession: SessionCache,
-	role: GcrRole,
-	testBuyerId: string,
-	catalogRejectionErrors?: GcrSessionData["catalogRejectionErrors"],
-): Promise<GcrTestingPartner> => {
-	const partner: GcrTestingPartner = {
-		sessionId: randomUUID(),
-		subscriberUrl: workbenchUrl(
-			gcrSession.domain,
-			gcrSession.version,
-			role === "seller" ? "buyer" : "seller",
-		),
-		npType: role === "seller" ? "BAP" : "BPP",
-	};
-	const session: SessionCache = {
-		...gcrSession,
-		npType: partner.npType,
-		subscriberUrl: partner.subscriberUrl,
-		sessionDifficulty: {
-			...gcrSession.sessionDifficulty,
-			stopAfterFirstNack: false,
-			protocolValidations: false,
-			useGzip: false,
-			gcrMode: false,
-		},
-	};
-	await RedisService.setKey(
-		partner.sessionId,
-		JSON.stringify(session),
-		SESSION_EXPIRY,
-	);
-	// the mock reads the test buyer ID and the rejection format from here for the participant's calls too
-	await saveGcrState(partner.sessionId, {
-		role,
-		testBuyerId,
-		...(catalogRejectionErrors ? { catalogRejectionErrors } : {}),
-		cases: [],
-	});
-	return partner;
-};
-
-/**
- * The on-demand pull URL is the same for every seller app, as on the real GCR,
- * so a pull request is matched to a session by who signed it, its domain and the
- * version in the URL it was sent to. The key without a version is what mock
- * services from before versions were keyed read, and their fallback.
- */
-export const pullSessionKey = (subscriberId: string, domain: string, version?: string) =>
-	`GCR_PULL_NP_${subscriberId.toLowerCase()}|${domain}${version ? `|${version}` : ""}`;
-
-export const registerPullSession = async (
-	subscriberId: string,
-	domain: string,
-	version: string,
-	sessionId: string,
-) => {
-	for (const key of [pullSessionKey(subscriberId, domain, version), pullSessionKey(subscriberId, domain)]) {
-		// JSON, as the mock service reads it
-		await RedisService.setKey(key, JSON.stringify(sessionId), SESSION_EXPIRY);
+	if (domainsFailedAt && Date.now() - domainsFailedAt < RETRY_AFTER_MS) return undefined;
+	try {
+		const domains = await getGcrDomains();
+		domainsFailedAt = undefined;
+		if (isAvailable(domains, domain, version)) {
+			return "This session has no GCR cases. Start a new session to run them.";
+		}
+		return domains.unavailable.find((d) => d.key === domain && d.version === version)?.reason;
+	} catch (e) {
+		domainsFailedAt = Date.now();
+		logger.error("Could not read which domains GCR can run on", loggerMeta, e);
+		return undefined;
 	}
 };
 
-export const GCR_PULL_PATH = "/gcr/mgmt/api/v1/catalog/pull";
-
-/**
- * The GCR state of a session lives under its own key. The API service and the
- * mock rewrite the session while flows run and keep only the fields they know,
- * so anything stored on the session itself would be lost, owner included.
- */
-export const gcrStateKey = (sessionId: string) => `GCR_SESSION_${sessionId}`;
-
-export type GcrSession = SessionCache & { gcr: GcrSessionData };
-
-/** The session, or a 404 when it does not exist or is not a GCR session. */
-export const loadGcrSession = async (sessionId: string): Promise<GcrSession> => {
-	const [rawSession, rawGcr] = await Promise.all([
-		RedisService.getKey(sessionId).catch(() => null),
-		RedisService.getKey(gcrStateKey(sessionId)).catch(() => null),
-	]);
-	if (!rawSession || !rawGcr) {
-		throw new GcrRequestError(404, "GCR session not found");
-	}
-	const gcr = JSON.parse(rawGcr) as GcrSessionData;
+/** What the report service needs to check the GCR cases of the session's app. */
+export const gcrReportInput = (session: SessionCache) => {
+	const role = roleOf(session.npType);
+	const flows = (Object.values(session.flowConfigs ?? {}) as GcrFlow[])
+		.filter((flow) => isGcrFlow(flow.id) && flow.meta?.gcr?.role === role)
+		.sort((a, b) => (a.meta?.order ?? 0) - (b.meta?.order ?? 0));
+	const data = flows[0]?.meta?.gcr;
+	if (!data) return undefined;
 	return {
-		...(JSON.parse(rawSession) as SessionCache),
-		userId: gcr.userId,
-		orgId: gcr.orgId,
-		gcr,
-	};
-};
-
-export const saveGcrState = (sessionId: string, gcr: GcrSessionData) =>
-	RedisService.setKey(gcrStateKey(sessionId), JSON.stringify(gcr), SESSION_EXPIRY);
-
-/** The test cases of the flows, in the order of the test-case sheet. */
-export const toGcrCases = (flows: GcrFlow[]): GcrCase[] =>
-	flows
-		.map((flow) => ({
+		role,
+		gcrSubscriberId: data.gcrSubscriberId,
+		testBuyerId: data.testBuyerId,
+		pull: flows.find((flow) => flow.meta?.pull)?.meta?.pull ?? null,
+		cases: flows.map((flow) => ({
 			flowId: flow.id,
 			caseId: flow.meta?.case ?? flow.id,
 			title: flow.meta?.title ?? flow.id,
-			description: flow.description ?? "",
-			order: flow.meta?.order ?? 0,
 			// every case counts until some are marked optional
 			mandatory: !(flow.tags ?? []).includes("OPTIONAL"),
-			...(flow.meta?.trigger ? { trigger: flow.meta.trigger } : {}),
-		}))
-		.sort((a, b) => a.order - b.order);
-
-/** A report needs a logged-in user acting for an organisation. */
-export const hasReportOwner = (session: SessionCache) =>
-	Boolean(session.userId && session.orgId);
-
-export const getGcrSession = async (sessionId: string) => {
-	const session = await loadGcrSession(sessionId);
-	const { role, testBuyerId, evaluation, reports } = session.gcr;
-	const apiService = publicApiService();
-	// the participant calls the side of the workbench opposite to its own
-	const side = role === "seller" ? "buyer" : "seller";
-	return {
-		sessionId,
-		role,
-		npType: session.npType,
-		domain: session.domain,
-		version: session.version,
-		subscriberUrl: session.subscriberUrl,
-		subscriberId: session.gcr.npSubscriberId ?? null,
-		usecaseId: session.usecaseId,
-		loggedIn: hasReportOwner(session),
-		identity: {
-			gcrSubscriberId: gcrSubscriberId(),
-			gcrUrl: `${apiService}/${session.domain}/${session.version}/${side}`,
-			testBuyerId,
-			...(role === "seller"
-				? {
-						pullUrl: `${publicApiService()}/${session.domain}/${session.version}${GCR_PULL_PATH}`,
-					}
-				: {}),
-		},
-		cases: session.gcr.cases,
-		testingPartner: session.gcr.testingPartner ?? null,
-		pull: session.gcr.pull ?? null,
-		evaluation: evaluation ?? null,
-		reports: reports ?? [],
+		})),
 	};
+};
+
+export class GcrReportNotFoundError extends Error {}
+
+/** A compliance report made on the former GCR page: links to those were given out. */
+export const getGcrReport = async (reportId: string) => {
+	if (!/^GCR-[A-Za-z0-9-]{1,80}$/.test(reportId)) {
+		throw new GcrReportNotFoundError("Report not found");
+	}
+	const response = await axios.get(
+		`${process.env.DB_SERVICE}/report/gcr/${encodeURIComponent(reportId)}`,
+		{
+			headers: { "x-api-key": process.env.DB_SERVICE_API_KEY as string },
+			validateStatus: (status) => status === 200 || status === 404,
+		},
+	);
+	if (response.status === 404) {
+		throw new GcrReportNotFoundError("Report not found");
+	}
+	const { summary, createdAt, html } = response.data;
+	return { reportId, verdict: summary?.verdict, createdAt, summary, html };
 };

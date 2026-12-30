@@ -11,6 +11,7 @@ vi.mock("../services/sessionOwnerService", () => ({
 	resolveSessionOwner: async () => ({}),
 	OrganisationNotAllowedError: class extends Error {},
 }));
+vi.mock("../services/gcrService", () => ({ gcrUnavailableReason: vi.fn() }));
 vi.mock("../services/fd/fdSession", () => ({ SessionRequestError: class extends Error {} }));
 vi.mock("@ondc/automation-logger", () => ({ default: { info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 

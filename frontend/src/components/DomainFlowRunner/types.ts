@@ -20,12 +20,16 @@ export interface IFlowRunAccordionProps {
     shouldForceFreshStart: (flowId: string) => boolean;
     /** Call after a forced fresh Start succeeds so later Starts can resume again. */
     onFreshStartConsumed: (flowId: string) => void;
-    /** GA category for this flow's events. Default: "SCENARIO_TESTING-FLOWS". */
-    analyticsCategory?: string;
     /** Shown next to the flow's title. */
     titleBadge?: ReactNode;
-    /** When set, replaces the Start button: the flow is started from outside the page. */
-    startHint?: ReactNode;
+    /** Shown while the flow is started and still waits for the app's first call. */
+    waitingHint?: ReactNode;
+    /** Called with the share of completed steps, 0 to 100, when it changes. */
+    onPercentChange?: (flowId: string, percent: number) => void;
+    /** Asked when Start is pressed; the flow is not started when it resolves to false. */
+    confirmStart?: () => Promise<boolean>;
+    /** The other tab's session, in which Start and Stop also run this flow (testing mode). */
+    pairSessionId?: string;
 }
 
 export interface IRenderFlowsProps {
@@ -33,18 +37,6 @@ export interface IRenderFlowsProps {
     subUrl: string;
     sessionId: string;
     newSession?: () => void;
-    /** Hide Generate/View Report and skip the automatic report (the page has its own). */
-    hideReportActions?: boolean;
-    /** Hide the settings button (the session's settings are locked). */
-    hideSettings?: boolean;
-    /** GA category for runner events. Default: "SCENARIO_TESTING-FLOWS". */
-    analyticsCategory?: string;
-    /** Rendered above the flow list. */
-    headerSlot?: ReactNode;
-    /** Shown next to a flow's title. */
-    renderFlowBadge?: (flowId: string) => ReactNode;
-    /** When it returns something for a flow, that replaces the flow's Start button. */
-    renderFlowStartHint?: (flowId: string) => ReactNode;
 }
 
 export interface ISessionSidePanelProps {
@@ -65,7 +57,13 @@ export interface IFlowFiltersPanelProps {
 
 export interface ICollapsibleSectionProps {
     title: string;
+    description?: string;
     defaultOpen?: boolean;
+    /** With onOpenChange: the parent holds the open state. */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    /** Keep the content running while collapsed, and slide it open and closed. */
+    keepMounted?: boolean;
     children: ReactNode;
     headerActions?: ReactNode;
     className?: string;

@@ -5,6 +5,7 @@ import { saveLog } from "../utils/console";
 import axios from "../utils/axios";
 import logger from "@ondc/automation-logger";
 import { saveSessionSettingsInDb, SettingChange, upsertSessionInDb } from "./dbService";
+import { gcrFlowsFor } from "./gcrService";
 import { resolveChangedBy } from "./sessionOwnerService";
 const SESSION_EXPIRY = 3600 * 24 * 4; // 48 hour
 const EXPECTATION_EXPIRY = 5 * 60 * 1000; // 5 minutes
@@ -44,6 +45,30 @@ const recordSettings = async (
   });
 };
 
+/**
+ * https://testing opens two sessions, a seller's and a buyer's. The second is created with the
+ * ID of the first, and each then names the other, so that the page can run a case in both.
+ */
+const linkPair = async (sessionId: string, session: SessionCache, pairSessionId: string) => {
+  const stored = await RedisService.getKey(pairSessionId);
+  const pair: SessionCache | undefined = stored ? JSON.parse(stored) : undefined;
+  if (
+    !pair ||
+    pair.pairSessionId ||
+    pair.domain !== session.domain ||
+    pair.version !== session.version ||
+    pair.npType === session.npType
+  ) {
+    return;
+  }
+  await RedisService.setKey(
+    pairSessionId,
+    JSON.stringify({ ...pair, pairSessionId: sessionId }),
+    SESSION_EXPIRY,
+  );
+  session.pairSessionId = pairSessionId;
+};
+
 export const createSessionService = async (
   sessionId: string,
   data: SessionCache,
@@ -70,7 +95,10 @@ export const createSessionService = async (
         },
       },
     );
-    flows = flowResponse.data.data.flows as any[];
+    flows = [
+      ...(flowResponse.data.data.flows as any[]),
+      ...(await gcrFlowsFor(data, loggerMeta)),
+    ];
   }
   const map: Record<string, any> = {};
   for (const flow of flows) {
@@ -102,6 +130,9 @@ export const createSessionService = async (
   };
 
   try {
+    if (data.pairSessionId) {
+      await linkPair(sessionId, finalCache, data.pairSessionId);
+    }
     await RedisService.setKey(
       sessionId,
       JSON.stringify(finalCache),
@@ -197,10 +228,7 @@ export const updateSessionService = async (
 
     const session: SessionCache = JSON.parse(sessionData);
     const previousSettings = session.sessionDifficulty;
-    // A GCR compliance session keeps the settings it was created with.
-    const sessionDifficulty = session.sessionDifficulty?.gcrMode
-      ? undefined
-      : data.sessionDifficulty;
+    const sessionDifficulty = data.sessionDifficulty;
 
     // Update session data fields
     if (subscriberId) session.subscriberId = subscriberId;

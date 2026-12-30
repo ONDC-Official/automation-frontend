@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Flow, MetadataField } from "@/types/flow-types";
 import { ROUTES } from "@constants/routes";
@@ -11,7 +11,7 @@ import {
     POLL_TIMEOUT,
     FLOW_DIALOG_OVERLAY_CLASS,
 } from "@components/DomainFlowRunner/constants";
-import type { IRenderFlowsProps } from "@components/DomainFlowRunner/types";
+import type { IFlowRunAccordionProps, IRenderFlowsProps } from "@components/DomainFlowRunner/types";
 import { toast } from "sonner";
 import { SessionCache } from "@/types/session-types";
 import {
@@ -35,6 +35,8 @@ import {
     QuestionMarkCircleIcon,
 } from "@heroicons/react/24/outline";
 import { Cog6ToothIcon } from "@heroicons/react/24/solid";
+import { GcrFlowsSection } from "@components/DomainFlowRunner/GcrFlowsSection";
+import { isGcrFlow, splitGcrFlows } from "@components/DomainFlowRunner/utils/gcr-flows";
 import { GetRequestEndpoint } from "@components/DomainFlowRunner/utils/get-request-endpoint";
 import { Button } from "@components/Shadcn/Button";
 import { trackEvent } from "@utils/analytics";
@@ -65,18 +67,9 @@ import {
     type SideViewState,
 } from "@components/DomainFlowRunner/MetadataUtils";
 
-function RenderFlows({
-    flows,
-    subUrl,
-    sessionId,
-    newSession,
-    hideReportActions = false,
-    hideSettings = false,
-    analyticsCategory = "SCENARIO_TESTING-FLOWS",
-    headerSlot,
-    renderFlowBadge,
-    renderFlowStartHint,
-}: IRenderFlowsProps) {
+const ANALYTICS_CATEGORY = "SCENARIO_TESTING-FLOWS";
+
+function RenderFlows({ flows: allFlows, subUrl, sessionId, newSession }: IRenderFlowsProps) {
     const dispatch = useAppDispatch();
     const selectedTags = useAppSelector(selectFlowFilterTags(sessionId));
     const {
@@ -101,6 +94,14 @@ function RenderFlows({
         isFlowFormDialogOpen: flowFormDialogOpen,
     } = useSession();
 
+    // GCR compliance cases are flows of the session too, shown in a section of their own.
+    const flows = useMemo(() => allFlows.filter((flow) => !isGcrFlow(flow)), [allFlows]);
+    const { own: gcrFlows, counterpart: gcrCounterpartFlows } = useMemo(
+        () => splitGcrFlows(sessionData),
+        [sessionData]
+    );
+    const reportFlows = useMemo(() => [...flows, ...gcrFlows], [flows, gcrFlows]);
+
     const activeFlowRef = useRef<string | null>(activeFlowId);
     const sessionDataPrimedRef = useRef(false);
     // Bumped on Clear so in-flight session GETs from before Clear cannot restore flowMap.
@@ -111,6 +112,9 @@ function RenderFlows({
     // Survives until the next Start creates a new flow — prevents resume from a stale
     // server flowMap after Clear (intermittent when a late GET reintroduces the mapping).
     const forceFreshStartFlowIdsRef = useRef<Set<string>>(new Set());
+    // The transaction each cleared flow had: another one means the flow was started again,
+    // from the other tab in testing mode.
+    const clearedTxIdsRef = useRef<Map<string, string>>(new Map());
     const [difficultyCache, setDifficultyCache] = useState<SessionCache["sessionDifficulty"]>(
         {} as SessionCache["sessionDifficulty"]
     );
@@ -147,6 +151,7 @@ function RenderFlows({
         sessionFetchGenRef.current += 1;
         pendingClearedFlowIdsRef.current.clear();
         forceFreshStartFlowIdsRef.current.clear();
+        clearedTxIdsRef.current.clear();
         return () => {
             dispatch(resetFlowRuntime());
         };
@@ -303,6 +308,12 @@ function RenderFlows({
                                 continue;
                             }
                             const clearedTxId = nextFlowMap[flowId];
+                            const knownTxId = clearedTxIdsRef.current.get(flowId);
+                            if (knownTxId && clearedTxId !== knownTxId) {
+                                pendingClearedFlowIdsRef.current.delete(flowId);
+                                forceFreshStartFlowIdsRef.current.delete(flowId);
+                                continue;
+                            }
                             delete nextFlowMap[flowId];
                             if (clearedTxId) {
                                 nextTransactionIds = nextTransactionIds.filter(
@@ -428,6 +439,8 @@ function RenderFlows({
             sessionFetchGenRef.current += 1;
             pendingClearedFlowIdsRef.current.add(flowId);
             forceFreshStartFlowIdsRef.current.add(flowId);
+            const clearedTxId = store.getState().session.sessionData?.flowMap?.[flowId];
+            if (clearedTxId) clearedTxIdsRef.current.set(flowId, clearedTxId);
             setRequestData(SESSION_EMPTY_RECORD);
             setResponseData(SESSION_EMPTY_RECORD);
             setMetadata(SESSION_EMPTY_METADATA);
@@ -481,7 +494,6 @@ function RenderFlows({
     // per page load (autoGenerateAttemptedRef) so a slow/ACK'd generation isn't
     // re-triggered on the next tick.
     useEffect(() => {
-        if (hideReportActions) return;
         if (gotReport || autoGenerateAttemptedRef.current) return;
         if (!sessionData?.domain || !sessionData?.version || !sessionData?.usecaseId) return;
 
@@ -501,7 +513,7 @@ function RenderFlows({
 
                 autoGenerateAttemptedRef.current = true;
                 const outcome = await generateReportAction(
-                    flows,
+                    reportFlows,
                     sessionData,
                     subUrl,
                     sessionId,
@@ -525,7 +537,7 @@ function RenderFlows({
             cancelled = true;
             clearInterval(interval);
         };
-    }, [gotReport, sessionData, sessionId, subUrl, flows, user, hideReportActions]);
+    }, [gotReport, sessionData, sessionId, subUrl, reportFlows, user]);
 
     const openSettings = () => {
         setSettingsDraft({
@@ -565,6 +577,25 @@ function RenderFlows({
             setIsSettingsSaving(false);
         }
     };
+
+    const renderFlow = (flow: Flow, slots?: Partial<IFlowRunAccordionProps>) => (
+        <FlowRunAccordion
+            key={flow.id}
+            flow={flow}
+            activeFlow={activeFlowId}
+            sessionId={sessionId}
+            setActiveFlow={setActiveFlowId}
+            sessionCache={sessionData}
+            setSideView={setSideView as React.Dispatch<unknown>}
+            subUrl={subUrl}
+            onFlowStop={handleFlowStop}
+            onFlowClear={handleClearFlow}
+            onFlowClearSettled={handleClearFlowSettled}
+            shouldForceFreshStart={shouldForceFreshStart}
+            onFreshStartConsumed={handleFreshStartConsumed}
+            {...slots}
+        />
+    );
 
     return (
         <>
@@ -635,16 +666,14 @@ function RenderFlows({
                                 }
                                 headerActions={
                                     <div className="flex flex-wrap items-center justify-end gap-2">
-                                        {hideSettings ? null : (
-                                            <Button
-                                                size="sm"
-                                                variant="secondary"
-                                                className="rounded-full"
-                                                onClick={openSettings}
-                                            >
-                                                <Cog6ToothIcon className="size-4 text-brand-normal" />
-                                            </Button>
-                                        )}
+                                        <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            className="rounded-full"
+                                            onClick={openSettings}
+                                        >
+                                            <Cog6ToothIcon className="size-4 text-brand-normal" />
+                                        </Button>
                                         {newSession ? (
                                             <Button
                                                 size="sm"
@@ -657,56 +686,47 @@ function RenderFlows({
                                                 New Session
                                             </Button>
                                         ) : null}
-                                        {hideReportActions ? null : (
-                                            <>
-                                                <Button
-                                                    size="sm"
-                                                    onClick={() => {
-                                                        trackEvent({
-                                                            category: analyticsCategory,
-                                                            action: "Generate report",
-                                                        });
-                                                        setIsReportDialogOpen(true);
-                                                    }}
-                                                    disabled={!isFlowStopped}
-                                                >
-                                                    <DocumentTextIcon className="size-4" />
-                                                    Generate Report
-                                                </Button>
-                                                <Button
-                                                    size="sm"
-                                                    onClick={async () => {
-                                                        setIsViewingReport(true);
-                                                        try {
-                                                            const response = await triggerGetReport(
-                                                                {
-                                                                    sessionId,
-                                                                }
-                                                            ).unwrap();
-                                                            const decodedHtml = response.data;
-                                                            openReportInNewTab(
-                                                                decodedHtml,
-                                                                sessionId
-                                                            );
-                                                        } catch (error) {
-                                                            console.error(
-                                                                "Failed to fetch or open report:",
-                                                                error
-                                                            );
-                                                            toast.error(
-                                                                "Failed to load the report"
-                                                            );
-                                                        } finally {
-                                                            setIsViewingReport(false);
-                                                        }
-                                                    }}
-                                                    disabled={!gotReport || isViewingReport}
-                                                >
-                                                    <EyeIcon className="size-4" />
-                                                    View Report
-                                                </Button>
-                                            </>
-                                        )}
+
+                                        <Button
+                                            size="sm"
+                                            onClick={() => {
+                                                trackEvent({
+                                                    category: ANALYTICS_CATEGORY,
+                                                    action: "Generate report",
+                                                });
+                                                setIsReportDialogOpen(true);
+                                            }}
+                                            disabled={!isFlowStopped}
+                                        >
+                                            <DocumentTextIcon className="size-4" />
+                                            Generate Report
+                                        </Button>
+                                        <Button
+                                            size="sm"
+                                            onClick={async () => {
+                                                setIsViewingReport(true);
+                                                try {
+                                                    const response = await triggerGetReport({
+                                                        sessionId,
+                                                    }).unwrap();
+                                                    const decodedHtml = response.data;
+                                                    openReportInNewTab(decodedHtml, sessionId);
+                                                } catch (error) {
+                                                    console.error(
+                                                        "Failed to fetch or open report:",
+                                                        error
+                                                    );
+                                                    toast.error("Failed to load the report");
+                                                } finally {
+                                                    setIsViewingReport(false);
+                                                }
+                                            }}
+                                            disabled={!gotReport || isViewingReport}
+                                        >
+                                            <EyeIcon className="size-4" />
+                                            View Report
+                                        </Button>
+
                                         {newSession ? (
                                             <Button
                                                 size="sm"
@@ -762,30 +782,20 @@ function RenderFlows({
                     )}
                 </div>
 
-                {headerSlot}
-
                 <div className="grid flex-1 grid-cols-1 gap-4 pb-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                     <div className="min-w-0 flex flex-col gap-3 overflow-y-auto">
-                        {filteredFlows.map((flow: Flow) => (
-                            <FlowRunAccordion
-                                key={flow.id}
-                                flow={flow}
-                                activeFlow={activeFlowId}
-                                sessionId={sessionId}
-                                setActiveFlow={setActiveFlowId}
-                                sessionCache={sessionData}
-                                setSideView={setSideView as React.Dispatch<unknown>}
-                                subUrl={subUrl}
-                                onFlowStop={handleFlowStop}
-                                onFlowClear={handleClearFlow}
-                                onFlowClearSettled={handleClearFlowSettled}
-                                shouldForceFreshStart={shouldForceFreshStart}
-                                onFreshStartConsumed={handleFreshStartConsumed}
-                                analyticsCategory={analyticsCategory}
-                                titleBadge={renderFlowBadge?.(flow.id)}
-                                startHint={renderFlowStartHint?.(flow.id)}
-                            />
-                        ))}
+                        <GcrFlowsSection
+                            flows={gcrFlows}
+                            counterpartFlows={gcrCounterpartFlows}
+                            hasStarted={[...gcrFlows, ...gcrCounterpartFlows].some(
+                                (flow) => sessionData?.flowMap?.[flow.id]
+                            )}
+                            activeFlow={activeFlowId}
+                            unavailableReason={sessionData?.gcrUnavailable}
+                            pairSessionId={sessionData?.pairSessionId}
+                            renderFlow={renderFlow}
+                        />
+                        {filteredFlows.map((flow) => renderFlow(flow))}
                     </div>
 
                     <SessionSidePanel
@@ -802,7 +812,7 @@ function RenderFlows({
 
             {isReportDialogOpen && (
                 <GenerateReportModal
-                    flows={flows}
+                    flows={reportFlows}
                     subUrl={subUrl}
                     sessionId={sessionId}
                     cacheSessionData={sessionData ?? null}
