@@ -128,6 +128,25 @@ describe("creating a session", () => {
 		});
 	});
 
+	it("links the two sessions of https://testing to each other, and nothing else", async () => {
+		const read = async (id: string) => JSON.parse((await RedisService.getKey(id)) as string);
+		const make = async (id: string, overrides = {}) => {
+			await createSessionService(id, { ...DATA, ...overrides } as any, {});
+			return (await read(id)).pairSessionId;
+		};
+		expect(await make("seller")).toBeUndefined();
+		// same app, another version, or a session that does not exist
+		expect(await make("x1", { pairSessionId: "seller" })).toBeUndefined();
+		expect(await make("x2", { npType: "BAP", version: "1.2.0", pairSessionId: "seller" })).toBeUndefined();
+		expect(await make("x3", { npType: "BAP", pairSessionId: "gone" })).toBeUndefined();
+
+		expect(await make("buyer", { npType: "BAP", pairSessionId: "seller" })).toBe("seller");
+		expect((await read("seller")).pairSessionId).toBe("buyer");
+		// a linked session is not taken over
+		expect(await make("x4", { npType: "BAP", pairSessionId: "seller" })).toBeUndefined();
+		expect((await read("seller")).pairSessionId).toBe("buyer");
+	});
+
 	it("adds the buyer cases for a buyer app", async () => {
 		const session = await create({ npType: "BAP" });
 		expect(Object.keys(session.flowConfigs)).toEqual(["Discovery", "GCR_B01"]);
@@ -165,6 +184,13 @@ describe("creating a session", () => {
 		expect(Object.keys((await create(overrides)).flowConfigs)).toEqual(["Discovery"]);
 	});
 
+	it("gives up on a config service that hangs", async () => {
+		await create();
+		const gcrCalls = get.mock.calls.filter(([url]) => url.includes("/gcr/"));
+		expect(gcrCalls).toHaveLength(2);
+		for (const [, config] of gcrCalls) expect(config.timeout).toBe(5_000);
+	});
+
 	it("still creates the session when the GCR cases cannot be read", async () => {
 		gcrDown = true;
 		expect(Object.keys((await create()).flowConfigs)).toEqual(["Discovery"]);
@@ -184,6 +210,21 @@ describe("GET /sessions", () => {
 		await create();
 		gcrDown = false;
 		expect((await read()).gcrUnavailable).toContain("Start a new session");
+	});
+
+	it("does not ask a config service that is down on every read", async () => {
+		gcrDown = true;
+		await create();
+		get.mockClear();
+		expect(await read()).not.toHaveProperty("gcrUnavailable");
+		await read();
+		expect(get).toHaveBeenCalledTimes(1);
+	});
+
+	it("adds nothing for a Protocol Playground session", async () => {
+		const session = await create({ domain: "ONDC:RET12" });
+		await RedisService.setKey("s1", JSON.stringify({ ...session, usecaseId: "PLAYGROUND-FLOW" }));
+		expect(await read()).not.toHaveProperty("gcrUnavailable");
 	});
 
 	it.each([
@@ -222,12 +263,15 @@ describe("POST /flow/report", () => {
 		});
 	});
 
-	it("leaves the body alone without GCR cases, and when the session has expired", async () => {
+	it("leaves the body alone without GCR cases", async () => {
 		await create({ domain: "ONDC:TRV11" });
 		expect(await report()).toEqual({ Discovery: ["p1"] });
-		(RedisService as any).__reset();
-		post.mockClear();
-		expect(await report()).toEqual({ Discovery: ["p1"] });
+	});
+
+	it("fails when the session cannot be read, instead of leaving its GCR cases out", async () => {
+		const res = await call(generateReport, { query: { sessionId: "s1" }, body: { GCR_S01: ["p1"] } });
+		expect(res.status).toHaveBeenCalledWith(500);
+		expect(post).not.toHaveBeenCalled();
 	});
 });
 
