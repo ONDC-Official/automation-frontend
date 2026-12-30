@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
     ArrowsPointingInIcon,
+    ChevronDownIcon,
+    ChevronRightIcon,
     EyeIcon,
     EyeSlashIcon,
     MinusIcon,
@@ -343,6 +345,12 @@ export const PairwiseMergePanel = ({
 }: IPairwiseMergePanelProps) => {
     const [minimized, setMinimized] = useState(false);
     const [previewOpen, setPreviewOpen] = useState(false);
+    // Which scope sections the reviewer has collapsed. Default is expanded —
+    // a scope is collapsed only once it is in this set — so a reviewer can fold
+    // e.g. the payload section away instead of scrolling past it.
+    const [collapsedScopes, setCollapsedScopes] = useState<ReadonlySet<DeltaScope>>(
+        () => new Set()
+    );
     // The live ignore list: starts at the default noise filter; skip toggles extend it.
     const [ignore, setIgnore] = useState<readonly IgnorePattern[]>(() => [...DEFAULT_IGNORE]);
     const [choices, setChoices] = useState<MergeChoices>(initChoices);
@@ -379,6 +387,16 @@ export const PairwiseMergePanel = ({
         () => (stepA && stepB ? resolveMerge(stepA, stepB, choices) : null),
         [stepA, stepB, choices]
     );
+
+    /** Collapse or re-expand one scope section's body. */
+    const toggleScope = useCallback((scope: DeltaScope) => {
+        setCollapsedScopes((prev) => {
+            const next = new Set(prev);
+            if (next.has(scope)) next.delete(scope);
+            else next.add(scope);
+            return next;
+        });
+    }, []);
 
     /** Records a field pick (payload / inputs / saveData leaf). */
     const pickField = useCallback(
@@ -549,60 +567,88 @@ export const PairwiseMergePanel = ({
                             return null;
                         }
                         const meta = SCOPE_META[scope];
+                        const expanded = !collapsedScopes.has(scope);
+                        const bodyId = `merge-scope-${scope}`;
                         return (
                             <section key={scope} aria-label={meta.label}>
-                                <p className="studio-eyebrow px-4 pt-3 pb-1">{meta.label}</p>
-                                {meta.code ? (
-                                    <ul>
-                                        <CodeScopeBlock
-                                            scope={scope as "generate" | "validate"}
-                                            deltas={[...bucket.actionable, ...bucket.cosmetic]}
-                                            side={codeSide(
-                                                choices,
-                                                scope as "generate" | "validate"
-                                            )}
-                                            onPick={(side) =>
-                                                pickCode(scope as "generate" | "validate", side)
-                                            }
-                                            onSkip={skipDelta}
+                                <button
+                                    type="button"
+                                    className="studio-eyebrow flex w-full items-center gap-1.5 px-4 pt-3 pb-1 text-left"
+                                    aria-expanded={expanded}
+                                    aria-controls={bodyId}
+                                    onClick={() => toggleScope(scope)}
+                                    title={
+                                        expanded ? "Collapse this section" : "Expand this section"
+                                    }
+                                >
+                                    {expanded ? (
+                                        <ChevronDownIcon className="h-3 w-3 shrink-0" aria-hidden />
+                                    ) : (
+                                        <ChevronRightIcon
+                                            className="h-3 w-3 shrink-0"
+                                            aria-hidden
                                         />
-                                    </ul>
-                                ) : (
-                                    <ul>
-                                        {bucket.actionable.map((delta, i) => (
-                                            <FieldRow
-                                                key={`${delta.element}:${i}`}
-                                                delta={delta}
-                                                side={
-                                                    choices[
-                                                        scope as Exclude<
-                                                            DeltaScope,
-                                                            "generate" | "validate"
-                                                        >
-                                                    ][delta.element] ?? "a"
-                                                }
+                                    )}
+                                    <span>{meta.label}</span>
+                                    {!expanded && bucket.actionable.length > 0 ? (
+                                        <span className="studio-count ml-auto">
+                                            {bucket.actionable.length}
+                                        </span>
+                                    ) : null}
+                                </button>
+                                {expanded ? (
+                                    meta.code ? (
+                                        <ul id={bodyId}>
+                                            <CodeScopeBlock
+                                                scope={scope as "generate" | "validate"}
+                                                deltas={[...bucket.actionable, ...bucket.cosmetic]}
+                                                side={codeSide(
+                                                    choices,
+                                                    scope as "generate" | "validate"
+                                                )}
                                                 onPick={(side) =>
-                                                    pickField(
-                                                        scope as Exclude<
-                                                            DeltaScope,
-                                                            "generate" | "validate"
-                                                        >,
-                                                        delta.element,
-                                                        side
-                                                    )
+                                                    pickCode(scope as "generate" | "validate", side)
                                                 }
-                                                onSkip={() => skipDelta(delta)}
+                                                onSkip={skipDelta}
                                             />
-                                        ))}
-                                        {bucket.cosmetic.length > 0 ? (
-                                            <li className="studio-text-faint px-4 py-1 text-[11px]">
-                                                {bucket.cosmetic.length} cosmetic difference
-                                                {bucket.cosmetic.length === 1 ? "" : "s"} (no effect
-                                                — kept as A)
-                                            </li>
-                                        ) : null}
-                                    </ul>
-                                )}
+                                        </ul>
+                                    ) : (
+                                        <ul id={bodyId}>
+                                            {bucket.actionable.map((delta, i) => (
+                                                <FieldRow
+                                                    key={`${delta.element}:${i}`}
+                                                    delta={delta}
+                                                    side={
+                                                        choices[
+                                                            scope as Exclude<
+                                                                DeltaScope,
+                                                                "generate" | "validate"
+                                                            >
+                                                        ][delta.element] ?? "a"
+                                                    }
+                                                    onPick={(side) =>
+                                                        pickField(
+                                                            scope as Exclude<
+                                                                DeltaScope,
+                                                                "generate" | "validate"
+                                                            >,
+                                                            delta.element,
+                                                            side
+                                                        )
+                                                    }
+                                                    onSkip={() => skipDelta(delta)}
+                                                />
+                                            ))}
+                                            {bucket.cosmetic.length > 0 ? (
+                                                <li className="studio-text-faint px-4 py-1 text-[11px]">
+                                                    {bucket.cosmetic.length} cosmetic difference
+                                                    {bucket.cosmetic.length === 1 ? "" : "s"} (no
+                                                    effect — kept as A)
+                                                </li>
+                                            ) : null}
+                                        </ul>
+                                    )
+                                ) : null}
                             </section>
                         );
                     })
