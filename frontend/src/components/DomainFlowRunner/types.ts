@@ -20,6 +20,16 @@ export interface IFlowRunAccordionProps {
     shouldForceFreshStart: (flowId: string) => boolean;
     /** Call after a forced fresh Start succeeds so later Starts can resume again. */
     onFreshStartConsumed: (flowId: string) => void;
+    /** Shown next to the flow's title. */
+    titleBadge?: ReactNode;
+    /** Shown while the flow is started and still waits for the app's first call. */
+    waitingHint?: ReactNode;
+    /** Called with the share of completed steps, 0 to 100, when it changes. */
+    onPercentChange?: (flowId: string, percent: number) => void;
+    /** Asked when Start is pressed; the flow is not started when it resolves to false. */
+    confirmStart?: () => Promise<boolean>;
+    /** The other tab's session, in which Start and Stop also run this flow (testing mode). */
+    pairSessionId?: string;
 }
 
 export interface IRenderFlowsProps {
@@ -47,7 +57,13 @@ export interface IFlowFiltersPanelProps {
 
 export interface ICollapsibleSectionProps {
     title: string;
+    description?: string;
     defaultOpen?: boolean;
+    /** With onOpenChange: the parent holds the open state. */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    /** Keep the content running while collapsed, and slide it open and closed. */
+    keepMounted?: boolean;
     children: ReactNode;
     headerActions?: ReactNode;
     className?: string;

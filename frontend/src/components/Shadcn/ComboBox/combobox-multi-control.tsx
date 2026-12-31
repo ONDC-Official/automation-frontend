@@ -3,14 +3,15 @@ import { Badge } from "@components/Shadcn/Badge/badge";
 import { Button } from "@components/Shadcn/Button";
 import {
     ComboBoxOptionInput,
+    comboBoxOptionOf,
     normalizeComboBoxOptions,
 } from "@components/Shadcn/ComboBox/combo-box-options";
+import { ComboBoxOptionItem } from "@components/Shadcn/ComboBox/combo-box-option-item";
 import {
     Combobox,
     ComboboxContent,
     ComboboxEmpty,
     ComboboxInput,
-    ComboboxItem,
     ComboboxList,
 } from "@components/Shadcn/ComboBox/combobox";
 import { Field, FieldError, FieldLabel } from "@components/Shadcn/TextField/field";
@@ -97,9 +98,10 @@ export const ComboBoxMultiControl = ({
                     <ComboboxEmpty>No items found.</ComboboxEmpty>
                     <ComboboxList>
                         {(item) => (
-                            <ComboboxItem key={item} value={item}>
-                                {getLabel(item)}
-                            </ComboboxItem>
+                            <ComboBoxOptionItem
+                                key={item}
+                                option={comboBoxOptionOf(normalizedOptions, item)}
+                            />
                         )}
                     </ComboboxList>
                 </ComboboxContent>

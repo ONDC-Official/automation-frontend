@@ -50,6 +50,11 @@ export const API_ROUTES = {
         SESSION_PAYLOADS: (sessionId: string) => `/db/sessions/${sessionId}/payloads`,
     },
 
+    // Compliance reports made on the former GCR page
+    GCR: {
+        REPORT_BY_ID: (reportId: string) => `/gcr/reports/${encodeURIComponent(reportId)}`,
+    },
+
     // Config routes
     CONFIG: {
         SCENARIO_FORM_DATA: "/config/senarioFormData",

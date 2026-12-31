@@ -14,7 +14,7 @@ export interface SessionsQuery {
 	versions?: string[];
 	usecaseIds?: string[];
 	npType?: "BAP" | "BPP";
-	sessionType?: "AUTOMATION" | "MANUAL";
+	sessionType?: "AUTOMATION" | "MANUAL" | "GCR_COMPLIANCE";
 	subscriberUrls?: string[];
 	flowIds?: string[];
 	createdFrom?: string;
@@ -29,7 +29,7 @@ export interface StoredSession {
 	userId?: string | null;
 	status: "active" | "expired";
 	reportExists: boolean;
-	sessionType: "AUTOMATION" | "MANUAL";
+	sessionType: "AUTOMATION" | "MANUAL" | "GCR_COMPLIANCE";
 	npType: "BAP" | "BPP";
 	npId?: string | null;
 	domain?: string | null;
@@ -70,6 +70,7 @@ const SETTING_NAMES: Record<string, string> = {
 	encryptionValidation: "encryption_validation",
 	useCare: "use_care",
 	useTunnelForFIS: "use_tunnel",
+	gcrMode: "gcr_mode",
 };
 
 const MAX_ORG_ID_LENGTH = 64;
@@ -113,7 +114,7 @@ export function parseSessionsQuery(
 			versions: list("version", 50),
 			usecaseIds: list("usecase_id", 50),
 			npType: choice("np_type", ["BAP", "BPP"]),
-			sessionType: choice("session_type", ["AUTOMATION", "MANUAL"]),
+			sessionType: choice("session_type", ["AUTOMATION", "MANUAL", "GCR_COMPLIANCE"]),
 			subscriberUrls: list("subscriber_url", 50),
 			flowIds: list("flow_id", 50),
 			createdFrom,

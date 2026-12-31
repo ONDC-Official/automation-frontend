@@ -172,6 +172,7 @@ const Scenario = () => {
             } else {
                 window.location.href = newTabUrl;
             }
+            return sessionID;
         } catch (e) {
             toast.error("Error while creating session");
             console.error("error while sending response", e);
@@ -181,8 +182,9 @@ const Scenario = () => {
     const onSubmit = async (data: IScenarioFormData) => {
         try {
             if (isTestingSubscriberUrl(data.subscriberUrl)) {
+                let pairSessionId: string | undefined;
                 for (const side of testingPairSessions(data.domain, data.version)) {
-                    await createAndOpenSession({ ...data, ...side });
+                    pairSessionId = await createAndOpenSession({ ...data, ...side, pairSessionId });
                 }
                 return;
             }

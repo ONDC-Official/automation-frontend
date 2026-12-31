@@ -1,7 +1,8 @@
 // FILE: uiController.ts
 import { Request, Response } from "express";
 import { fetchConfigService } from "../services/flowService";
-import { updateFlowService } from "../services/sessionService";
+import { getSessionService, updateFlowService } from "../services/sessionService";
+import { gcrReportInput } from "../services/gcrService";
 import axios from "../utils/axios";
 import { TriggerInput } from "../interfaces/triggerData";
 import { ACK, NACK, ERROR } from "../constants/response";
@@ -45,9 +46,12 @@ export const generateReport = async (
 		if (userId) {
 			reportParams.user_id = userId;
 		}
+		// The report service also checks the GCR cases that were run in the session. Without the
+		// session there is no report: it would leave those cases out, and that service needs it too.
+		const gcr = gcrReportInput(await getSessionService(sessionId));
 		const response = await axios.post(
 			`${process.env.REPORTING_SERVICE}/generate-report`,
-			body,
+			gcr ? { ...body, gcr } : body,
 			{
 				params: reportParams,
 				headers: {
