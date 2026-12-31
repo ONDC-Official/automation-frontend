@@ -58,6 +58,7 @@ import FIS14MutualFundRedemptionSelectForm from "@components/Forms/custom-forms/
 import FIS14MutualFundSIPSelectForm from "@components/Forms/custom-forms/fis14-mutual-fund-sip-select-form";
 import FIS14MutualFundCartSIPSelectForm from "@components/Forms/custom-forms/fis14-mutual-fund-cart-sip-select-form";
 import FIS14MutualFundTransferSelectForm from "@components/Forms/custom-forms/fis14-mutual-fund-transfer-select-form";
+import FIS14MutualFundSWPSelectForm from "@components/Forms/custom-forms/fis14-mutual-fund-swp-select-form";
 import RetINVLInitOffersForm from "@components/Forms/custom-forms/retinvl-init-offers-form";
 import TRV11200MteroStartEndStopSelectionForm from "@components/Forms/custom-forms/trv11-200-start-end-stop-selection-form";
 import TRV11Metro210CommonItemFulfillmentSelectionForm from "@components/Forms/custom-forms/trv11-210-common-item-fulfillment-select-form";
@@ -403,6 +404,9 @@ export const FormConfig = ({
         return (
             <FIS14MutualFundTransferSelectForm submitEvent={submitEvent} formConfig={formConfig} />
         );
+    }
+    if (formConfig.find((field) => field.type === "fis14_mf_swp_select")) {
+        return <FIS14MutualFundSWPSelectForm submitEvent={submitEvent} formConfig={formConfig} />;
     }
 
     if (formConfig.find((field) => field.type === "trv11_210_common_item_fulfillment_select")) {
