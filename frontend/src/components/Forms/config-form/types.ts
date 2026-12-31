@@ -60,6 +60,7 @@ export interface FormFieldConfigType {
         | "fis14_mf_redemption_select"
         | "fis14_mf_sip_select"
         | "fis14_mf_cart_sip_select"
+        | "fis14_mf_transfer_select"
         | "insurance_select"
         | "manual_id"
         | "trv11_200_metro_select"
