@@ -109,6 +109,7 @@ import {
 import { GraphMenu } from "@pages/protocol-studio/ui/editor/graph/graph-menu";
 import {
     deriveImportedFlows,
+    dropReclaimedImports,
     ImportedFlowsList,
     type ImportedFlow,
     type ImportedFlowRecord,
@@ -1355,14 +1356,17 @@ const StudioEditorContent = ({
             const fragment = toGraphFragment(flow, at, getAllNodeIds(graphRootRef.current));
             actions.addFragment(fragment);
             const nodeIds = fragment.nodes.map((n) => n.id);
+            // Bump the import counter OUTSIDE the state updater: a React updater must
+            // be pure (StrictMode invokes it twice), so a side effect here would skip
+            // a number and can double-fire. Compute the id once, then set state.
+            const importId = `import-${(importSeq.current += 1)}`;
+            // Drop any earlier record whose ids this import just reclaimed, so a
+            // deleted flow cannot resurrect in the list when a new import reuses
+            // its freed node ids (see dropReclaimedImports).
+            const reclaimed = new Set(nodeIds);
             setImportedFlows((prev) => [
-                ...prev,
-                {
-                    importId: `import-${(importSeq.current += 1)}`,
-                    flowKey: flow.key,
-                    title: flow.title,
-                    nodeIds,
-                },
+                ...dropReclaimedImports(prev, reclaimed),
+                { importId, flowKey: flow.key, title: flow.title, nodeIds },
             ]);
             log("success", `Inserted ${flow.title} · ${fragment.nodes.length} nodes`);
         },
@@ -1404,6 +1408,9 @@ const StudioEditorContent = ({
         (flow: ImportedFlow) => {
             if (flow.presentNodeIds.length === 0) return;
             actions.removeNodes([...flow.presentNodeIds]);
+            // Drop the record too — not just its nodes — so a later import that
+            // reuses these freed ids cannot resurrect this flow in the list.
+            setImportedFlows((prev) => prev.filter((record) => record.importId !== flow.importId));
             log("info", `Removed ${flow.title} · ${flow.presentNodeIds.length} nodes`);
         },
         [actions, log]

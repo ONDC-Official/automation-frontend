@@ -68,6 +68,22 @@ export const deriveImportedFlows = (
         return out;
     }, []);
 
+/**
+ * Drop every record whose nodes a new import has reclaimed. Node ids are reused
+ * once a flow is deleted (`toGraphFragment` dedupes only against ids currently on
+ * the graph), so without this a deleted import would RESURRECT the instant a
+ * later import re-creates one of its ids: `deriveImportedFlows` would match the
+ * stale record's ids to the new flow's nodes and show a ghost row sharing nodes
+ * with the real one. Returns `records` with every entry that shares an id with
+ * `reclaimed` removed. Pure. Call it as each import is recorded, passing the
+ * fragment's ids as `reclaimed`.
+ */
+export const dropReclaimedImports = (
+    records: readonly ImportedFlowRecord[],
+    reclaimed: ReadonlySet<string>
+): ImportedFlowRecord[] =>
+    records.filter((record) => !record.nodeIds.some((id) => reclaimed.has(id)));
+
 export interface IImportedFlowsListProps {
     /** The live imported flows (from {@link deriveImportedFlows}). */
     flows: ImportedFlow[];

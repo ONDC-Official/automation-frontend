@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import {
     deriveImportedFlows,
+    dropReclaimedImports,
     ImportedFlowsList,
     type ImportedFlow,
     type ImportedFlowRecord,
@@ -68,6 +69,44 @@ describe("deriveImportedFlows", () => {
         expect(list.map((f) => f.importId)).toEqual(["i1", "i2"]);
         expect(list[0].presentNodeIds).toEqual(["a1", "a2"]);
         expect(list[1].presentNodeIds).toEqual(["a3", "a4"]);
+    });
+});
+
+describe("dropReclaimedImports (import → delete → import regression)", () => {
+    it("drops a record whose ids a new import reclaimed, keeping non-overlapping ones", () => {
+        const records = [
+            record("i1", "k", "Old flow", ["search", "on_search"]),
+            record("i2", "other", "Untouched", ["cancel"]),
+        ];
+        // A re-import reuses the freed ids search / on_search.
+        const kept = dropReclaimedImports(records, new Set(["search", "on_search"]));
+        expect(kept.map((r) => r.importId)).toEqual(["i2"]);
+    });
+
+    it("returns the list unchanged when nothing overlaps", () => {
+        const records = [record("i1", "k", "Flow", ["a1", "a2"])];
+        expect(dropReclaimedImports(records, new Set(["z9"]))).toEqual(records);
+    });
+
+    it("without pruning, a deleted import RESURRECTS once its ids are reused (the bug)", () => {
+        // The record for a deleted flow lingers; deriveImportedFlows matches live
+        // nodes by id, so when a new import re-creates search / on_search the stale
+        // record reappears as a ghost row sharing those nodes with the new flow.
+        const stale = record("i1", "k", "Deleted flow", ["search", "on_search"]);
+        const reimported = record("i2", "k2", "New flow", ["search", "on_search", "select"]);
+        const present = new Set(["search", "on_search", "select"]);
+
+        const ghosted = deriveImportedFlows([stale, reimported], present);
+        expect(ghosted).toHaveLength(2); // two rows, both claiming search / on_search
+
+        // Pruning the reclaimed record on import leaves exactly the new flow.
+        const pruned = [...dropReclaimedImports([stale], new Set(reimported.nodeIds)), reimported];
+        const fixed = deriveImportedFlows(pruned, present);
+        expect(fixed).toHaveLength(1);
+        expect(fixed[0]).toMatchObject({
+            importId: "i2",
+            presentNodeIds: ["search", "on_search", "select"],
+        });
     });
 });
 
